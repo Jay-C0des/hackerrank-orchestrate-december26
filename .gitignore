@@ -1,0 +1,21 @@
+# Generated at run time
+output.csv
+code/traces/
+code/evaluation/evaluation.md
+code/evaluation/usage_report.md
+
+# Submission artifacts
+code.zip
+chat_transcript.zip
+agent-trace.zip
+agent-trace/
+submission-stage/
+
+# Development transcript
+log.txt
+chat-transcript.md
+
+# Python
+__pycache__/
+*.pyc
+.venv/
