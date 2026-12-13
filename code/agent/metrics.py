@@ -105,6 +105,60 @@ def cost_per_outcome(spend_usd: Any, outcomes: Any) -> float | None:
     return money(ratio(spend_usd, outcomes))
 
 
+def net_contribution(
+    value_per_outcome: Any,
+    incentive_per_outcome: Any,
+    outcomes: Any,
+    spend_usd: Any,
+) -> float | None:
+    """``outcomes * (value - incentive) - spend``, or ``None`` if value is unknown.
+
+    Only real, supplied value and spend fields feed this number. A missing
+    value is *not* treated as zero revenue: the result is ``None`` so the plan
+    can say the economics cannot be computed.
+    """
+    value = safe_float(value_per_outcome)
+    count = safe_float(outcomes)
+    spend = safe_float(spend_usd)
+    if value is None or count is None or spend is None:
+        return None
+    incentive = safe_float(incentive_per_outcome) or 0.0
+    return money(count * (value - incentive) - spend)
+
+
+def projected_outcomes(reservation_usd: Any, outcomes: Any, spend_usd: Any) -> int | None:
+    """Whole outcomes projected for a fixed-price booking.
+
+    The reservation briefs define this as reservation price times historical
+    outcomes per historical ad dollar, rounded down. Steps are guarded so a
+    zero spend or a missing number yields ``None`` rather than a guess.
+    """
+    price = safe_float(reservation_usd)
+    count = safe_float(outcomes)
+    spend = safe_float(spend_usd)
+    if price is None or count is None or spend is None or spend <= 0 or price < 0:
+        return None
+    return int(price * count / spend + 1e-9)
+
+
+def maximum_tolerable_extra(
+    rate_percent: Any, denominator: Any, extra_events: Any
+) -> int | None:
+    """How many more events the denominator can absorb before the rate breaks.
+
+    ``floor(limit% * denominator / 100) - extra_events``. Used by the bounded
+    pending-audit briefs, where the denominator is fixed and each unresolved
+    item can add at most one event.
+    """
+    limit = safe_float(rate_percent)
+    den = safe_float(denominator)
+    extra = safe_float(extra_events)
+    if limit is None or den is None or extra is None or den <= 0:
+        return None
+    return int((limit / 100.0) * den + 1e-9) - int(extra)
+
+
+
 # --------------------------------------------------------------------------
 # Dates and status
 # --------------------------------------------------------------------------

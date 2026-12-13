@@ -69,7 +69,7 @@ SQL_LIMITS = """
 SELECT limit_id, scope_id, ad_id, max_spend_usd, remaining_capacity, effective_on,
        reported_on, reason
 FROM ad_limits
-WHERE scope_id IN ({placeholders}) AND effective_on <= ?
+WHERE scope_id IN ({placeholders}) AND effective_on <= ? AND reported_on <= ?
 ORDER BY limit_id
 """
 
@@ -162,12 +162,19 @@ def _ids(rows: Iterable[dict[str, Any]], key: str) -> list[str]:
     return sorted({row[key] for row in rows if row.get(key)})
 
 
-def _batched_in(database: db.ReadOnlyDatabase, sql: str, values: Sequence[str], cutoff: str):
-    """Run ``sql`` once per batch of at most MAX_IN_LIST_ITEMS values."""
+def _batched_in(
+    database: db.ReadOnlyDatabase, sql: str, values: Sequence[str], *cutoffs: str
+):
+    """Run ``sql`` once per batch of at most MAX_IN_LIST_ITEMS values.
+
+    ``cutoffs`` are bound after the IN-list values, so a statement that filters
+    on more than one date column (for example ``effective_on`` and
+    ``reported_on``) passes the same cutoff twice.
+    """
     rows: list[dict[str, Any]] = []
     for batch in db.chunked(values):
         statement = sql.format(placeholders=db.in_clause(len(batch)))
-        rows.extend(database.query(statement, (*batch, cutoff)))
+        rows.extend(database.query(statement, (*batch, *cutoffs)))
     return rows
 
 
@@ -205,7 +212,13 @@ class CaseRetrieval:
     def limits(self, scope_ids: Sequence[str]) -> list[dict[str, Any]]:
         if not scope_ids:
             return []
-        return _batched_in(self.databases.get("limits"), SQL_LIMITS, scope_ids, self.cutoff)
+        return _batched_in(
+            self.databases.get("limits"),
+            SQL_LIMITS,
+            scope_ids,
+            self.cutoff,
+            self.cutoff,
+        )
 
     # -- comparisons and creative detail -----------------------------------
     def comparisons(self, delivery_ids: Sequence[str]) -> list[dict[str, Any]]:

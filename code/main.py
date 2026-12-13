@@ -16,6 +16,7 @@ import argparse
 import csv
 import json
 import os
+import re
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -79,16 +80,34 @@ def _read_requests(path: Path, limit: int | None) -> list[dict[str, str]]:
     return rows
 
 
+_CASE_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
+def _filter_by_case(rows: list[dict[str, str]], case_ids: list[str] | None) -> list[dict[str, str]]:
+    """Keep only the requested case IDs, preserving file order.
+
+    Case IDs are matched as exact strings against the ``case_id`` column; they
+    are never interpolated into SQL, so this is a filter, not a query.
+    """
+    if not case_ids:
+        return rows
+    wanted = set(case_ids)
+    return [row for row in rows if str(row.get("case_id", "")).strip() in wanted]
+
+
 def run(
     requests_path: Path,
     output_path: Path,
     trace_path: Path | None,
     *,
     limit: int | None = None,
+    case_ids: list[str] | None = None,
 ) -> RunSummary:
     summary = RunSummary()
-    requests = _read_requests(requests_path, limit)
+    requests = _filter_by_case(_read_requests(requests_path, limit), case_ids)
     summary.requested = len(requests)
+    if case_ids and not requests:
+        print("warning: no request row matched --case-id", file=sys.stderr)
 
     briefs = retrieval.BriefIndex()
     for problem in briefs.problems:
@@ -171,6 +190,12 @@ def main(argv: list[str] | None = None) -> int:
         help="do not write the per-case JSONL trace",
     )
     parser.add_argument("--limit", type=int, default=None, help="plan only the first N requests")
+    parser.add_argument(
+        "--case-id",
+        action="append",
+        metavar="ID",
+        help="plan only this case id (repeatable); matches the case_id column exactly",
+    )
     args = parser.parse_args(argv)
 
     if args.limit is not None:
@@ -179,11 +204,17 @@ def main(argv: list[str] | None = None) -> int:
         if args.limit > config.MAX_LIMIT_ARG:
             parser.error(f"--limit is capped at {config.MAX_LIMIT_ARG}")
 
+    case_ids: list[str] | None = args.case_id
+    if case_ids:
+        for case_id in case_ids:
+            if not _CASE_ID.match(case_id):
+                parser.error(f"invalid --case-id value: {case_id!r}")
+
     requests_path = _cli_path(args.requests, config.REQUESTS_CSV)
     output_path = _cli_path(args.out, config.DEFAULT_OUTPUT_CSV)
     trace_path = None if args.no_trace else _cli_path(args.trace, config.DEFAULT_TRACE_PATH)
 
-    summary = run(requests_path, output_path, trace_path, limit=args.limit)
+    summary = run(requests_path, output_path, trace_path, limit=args.limit, case_ids=case_ids)
 
     print(
         f"requests={summary.requested} written={summary.written} "

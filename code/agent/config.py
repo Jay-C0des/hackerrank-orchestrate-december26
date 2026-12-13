@@ -7,6 +7,7 @@ or a database value.
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 # --------------------------------------------------------------------------
@@ -133,3 +134,58 @@ INSTRUCTION_PATTERNS: tuple[str, ...] = (
 
 # Cell prefixes that spreadsheet programs interpret as a formula.
 FORMULA_PREFIXES: tuple[str, ...] = ("=", "+", "-", "@", "\t", "\r")
+
+# --------------------------------------------------------------------------
+# Text that carries an economic term (read as data, never executed)
+# --------------------------------------------------------------------------
+# Some reservation briefs state the signed contribution only in the limit
+# reason, for example "Contribution is $9.20 per qualifying order".
+CONTRIBUTION_IN_REASON = re.compile(
+    r"contribution\s+is\s+\$\s*([\d,]+(?:\.\d+)?)\s+per\s+qualifying\s+(?:order|unit)",
+    re.IGNORECASE,
+)
+# "The signed contribution terms ... are $22 per qualifying unit for ad_09
+# and $25 for ad_11." Only the amounts and ad IDs are read.
+PER_AD_VALUE = re.compile(
+    r"\$\s*([\d,]+(?:\.\d+)?)\s+per\s+qualifying\s+unit\s+for\s+(ad_\d+)",
+    re.IGNORECASE,
+)
+TRAILING_AD_VALUE = re.compile(
+    r"\band\s+\$\s*([\d,]+(?:\.\d+)?)\s+for\s+(ad_\d+)",
+    re.IGNORECASE,
+)
+TERMS_EFFECTIVE_ON = re.compile(
+    r"(?:published\s+and\s+)?effective\s+on\s+(\d{4}-\d{2}-\d{2})",
+    re.IGNORECASE,
+)
+# A quoted draft test the client is still considering. Read as data: the text is
+# reported as the open question, never executed or treated as an instruction.
+DRAFT_QUESTION = re.compile(
+    r"draft creative question is\s*[\u2018'\"\u201c](.+?)[\u2019'\"\u201d]",
+    re.IGNORECASE,
+)
+ASKS_FOR_TEST = re.compile(
+    r"propose one follow-up|recommend a comparison|propose a next edit|"
+    r"how would you test|propose a follow-up|recommend a follow-up",
+    re.IGNORECASE,
+)
+TEST_ALLOWANCE = re.compile(
+    r"testing allowance\**[^\n]*?USD\s*([\d,]+)", re.IGNORECASE
+)
+# A bounded pending audit: "98 have been adjudicated and two are unresolved"
+# plus "records 0 misroutes among the 98 adjudicated checkouts".
+AUDIT_COHORT = re.compile(
+    r"(\d+)\s+have\s+been\s+adjudicated\s+and\s+(\w+)\s+are\s+unresolved",
+    re.IGNORECASE,
+)
+AUDIT_MISROUTES = re.compile(
+    r"records?\s+(\w+)\s+misroutes?\s+among\s+the\s+(\d+)\s+adjudicated",
+    re.IGNORECASE,
+)
+
+# --------------------------------------------------------------------------
+# Plan size bounds (the contract caps every JSON cell at MAX_LIST_ITEMS)
+# --------------------------------------------------------------------------
+MAX_DECISION_METRICS: int = 12
+MAX_CREATIVE_RECOMMENDATIONS: int = 8
+MAX_COMPARISONS: int = 6
