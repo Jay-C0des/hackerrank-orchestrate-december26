@@ -39,6 +39,20 @@ The blank template at [`dataset/output.csv`](./dataset/output.csv) shows the req
 
 ---
 
+## AdWise local interface
+
+The repository includes a separate, dependency-free AdWise workspace for browsing the existing recommendation output and reviewing imported CSVs. It does not replace the campaign engine or write to the official `output.csv`.
+
+Start the local server from the repository root:
+
+```bash
+python ui/server.py
+```
+
+Then open `http://127.0.0.1:8000`. The server uses Python's standard library and the existing read-only backend database layer. Benchmark mode reads `dataset/` and the generated root `output.csv`; it clearly labels the synthetic challenge data. CSV imports are previewed and validated by the local server, then kept separately in browser storage. They are not advertising integrations. Theme choice is saved in the browser. Use Data Sources to switch workspaces, map CSV columns, or remove an import. Reports export CSV files in the browser.
+
+The interface provides Overview, Clients, Campaigns and campaign detail, Performance, Experiments, Data Sources, Reports, and Settings. It uses only source fields available in the benchmark output; timelines and causal conclusions are not inferred when the evidence does not support them. CSV uploads are limited to 5 MB and 20,000 rows.
+
 ## Dataset
 
 The supplied performance figures are synthetic. Each request is a separate client decision from the campaign archive. Use `case_id` to find the evidence for that request and `campaign_id` to find the shared brief.

@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f7fb">
+  <meta name="description" content="AdWise marketing intelligence and campaign optimization workspace">
+  <link rel="icon" type="image/png" href="/assets/brands/adwise.png">
+  <link rel="stylesheet" href="/css/style.css">
+  <title>AdWise · Marketing intelligence</title>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar">
+      <a class="brand" href="#overview" aria-label="AdWise overview"><img class="brand-lockup" src="/assets/brands/adwise_transparent.webp" alt="AdWise"><span class="brand-compact"><img src="/assets/brands/adwise.png" alt=""><b>AdWise</b></span></a>
+      <div class="workspace-label">WORKSPACE</div>
+      <nav class="nav-list" aria-label="Main navigation">
+        <a href="#overview" data-page="overview"><span class="nav-icon">◫</span>Overview</a>
+        <a href="#clients" data-page="clients"><span class="nav-icon">♙</span>Clients</a>
+        <a href="#campaigns" data-page="campaigns"><span class="nav-icon">▤</span>Campaigns</a>
+        <a href="#performance" data-page="performance"><span class="nav-icon">⌁</span>Performance</a>
+        <a href="#experiments" data-page="experiments"><span class="nav-icon">⚗</span>Experiments</a>
+        <a href="#data" data-page="data"><span class="nav-icon">▧</span>Data sources</a>
+        <a href="#reports" data-page="reports"><span class="nav-icon">▥</span>Reports</a>
+      </nav>
+      <div class="sidebar-bottom"><a href="#settings" data-page="settings"><span class="nav-icon">⚙</span>Settings</a><div class="sidebar-note"><span class="status-dot"></span><span>Evidence-led decisions<br><small>Data stays in this workspace</small></span></div></div>
+    </aside>
+    <main class="main-area">
+      <header class="topbar">
+        <button class="icon-button mobile-menu" id="mobile-menu" aria-label="Open navigation">☰</button>
+        <div class="breadcrumb"><span>Workspace</span><b>/</b><strong id="page-name">Overview</strong></div>
+        <div class="top-actions">
+          <label class="global-search"><span>⌕</span><input id="global-search" type="search" placeholder="Search campaigns or clients" aria-label="Search campaigns or clients"><kbd>⌘ K</kbd></label>
+          <span class="mode-chip" id="mode-chip">Benchmark</span>
+          <button class="icon-button theme-toggle" id="theme-toggle" aria-label="Switch color theme" title="Switch color theme">☾</button>
+          <a class="avatar" href="#settings" aria-label="Workspace settings">A</a>
+        </div>
+      </header>
+      <div id="notice" class="data-notice" hidden></div>
+      <div id="app" class="page-content"><div class="loading"><span class="spinner"></span>Loading campaign workspace…</div></div>
+      <footer class="footer"><span>AdWise <span id="year"></span></span><span>Decision support grounded in your available data</span></footer>
+    </main>
+  </div>
+  <div id="modal-root"></div>
+  <script src="/js/app.js" defer></script>
+</body>
+</html>

@@ -1,5 +1,6 @@
 # Generated at run time
 output.csv
+ui_runs/
 *.partial
 code/traces/
 code/evaluation/evaluation.md
