@@ -312,8 +312,7 @@ def main(argv: list[str] | None = None) -> int:
         requests = {k: v for k, v in requests.items() if k in wanted_ids}
         # Filter the output CSV rows to only the requested cases
         # (read the CSV again and keep only matching rows)
-        import csv
-        from pathlib import Path
+        
         requests_path = Path(args.requests).resolve()
         with requests_path.open("r", encoding="utf-8-sig", newline="") as handle:
             all_rows = list(csv.DictReader(handle))
@@ -324,6 +323,22 @@ def main(argv: list[str] | None = None) -> int:
         reader = csv.DictReader(handle)
         header = reader.fieldnames or []
         rows = list(reader)
+
+    # Filter by --case-id if provided (same semantics as main.py CLI)
+    if args.case_id:
+        # Build set of wanted case_ids (exact + numeric alias targets)
+        wanted_ids: set[str] = set()
+        numeric_to_full: dict[str, str] = {}
+        for cid in args.case_id:
+            wanted_ids.add(cid)  # exact form, e.g. case_642
+            m = re.search(r"(\d+)$", cid)
+            if m:
+                num = m.group(1)
+                candidate = f"case_{num}"
+                numeric_to_full[cid] = candidate
+                wanted_ids.add(candidate)  # alias form, e.g. 642 -> case_642
+        # Filter rows to only the requested cases
+        rows = [r for r in rows if (r.get("case_id") or "").strip() in wanted_ids]
 
     fatal: list[str] = []
     if [h.strip() for h in header] != COLUMNS:
