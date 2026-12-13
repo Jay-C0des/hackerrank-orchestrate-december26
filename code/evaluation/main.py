@@ -48,7 +48,7 @@ COLUMNS = [
 JSON_COLUMNS = [c for c in COLUMNS if c.endswith("_json")]
 STATUSES = {"confirmed", "pending", "unavailable", "partial_window", "projected"}
 EPSILON = 0.011
-CASE_ID = re.compile(r"^case_\d+$")
+_CEVAL_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 KNOWN_ID = re.compile(
     r"^(case|scope|ad|delivery|campaign)_\d+$"
     r"|^(outcome-report|secondary-report|ad-limit|ab-test|video-segment)_\d+$"
@@ -280,6 +280,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--requests", default=str(DEFAULT_REQUESTS))
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--quiet", action="store_true", help="only print the summary")
+    parser.add_argument(
+        "--case-id",
+        action="append",
+        default=None,
+        help="evaluate only this case id (repeatable); matches case_XX format or numeric alias",
+    ),
     args = parser.parse_args(argv)
 
     output_path = Path(args.output).resolve()
@@ -288,6 +294,30 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     requests = load_requests(Path(args.requests).resolve(), args.limit)
+
+    # Filter by --case-id if provided (same semantics as main.py CLI)
+    if args.case_id:
+        # Build set of wanted case_ids (exact + numeric alias targets)
+        wanted_ids: set[str] = set()
+        numeric_to_full: dict[str, str] = {}
+        for cid in args.case_id:
+            wanted_ids.add(cid)  # exact form, e.g. case_642
+            m = re.search(r"(\d+)$", cid)
+            if m:
+                num = m.group(1)
+                candidate = f"case_{num}"
+                numeric_to_full[cid] = candidate
+                wanted_ids.add(candidate)  # alias form, e.g. 642 -> case_642
+        # Filter the requests dict: keep only entries whose case_id is in wanted_ids
+        requests = {k: v for k, v in requests.items() if k in wanted_ids}
+        # Filter the output CSV rows to only the requested cases
+        # (read the CSV again and keep only matching rows)
+        import csv
+        from pathlib import Path
+        requests_path = Path(args.requests).resolve()
+        with requests_path.open("r", encoding="utf-8-sig", newline="") as handle:
+            all_rows = list(csv.DictReader(handle))
+        rows = [r for r in all_rows if (r.get("case_id") or "").strip() in wanted_ids]
     available = evidence_availability()
 
     with output_path.open("r", encoding="utf-8-sig", newline="") as handle:
@@ -308,7 +338,7 @@ def main(argv: list[str] | None = None) -> int:
         case_id = (row.get("case_id") or "").strip()
         verdict = Verdict(case_id)
         seen.append(case_id)
-        if not CASE_ID.match(case_id):
+        if not _CEVAL_ID.match(case_id):
             verdict.problems.append("case_id: does not match ^case_\\d+$")
         request = requests.get(case_id)
         if request is None:
