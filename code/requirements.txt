@@ -1,0 +1,13 @@
+# Standard library only.
+
+This project runs on Python 3.10+ with **no third-party packages**. There is
+nothing to install: `pip install -r requirements.txt` is a no-op on purpose.
+
+Declared dependencies (all part of the standard library):
+
+- `argparse`, `csv`, `json`, `dataclasses`, `datetime`, `math`, `pathlib`
+- `sqlite3` (bundled with CPython)
+- `re`, `shutil`, `tempfile`, `unittest`, `zipfile`
+
+The runtime makes no network calls and needs no API keys, so no provider SDKs
+are listed here.

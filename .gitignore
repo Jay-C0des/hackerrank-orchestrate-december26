@@ -1,5 +1,6 @@
 # Generated at run time
 output.csv
+*.partial
 code/traces/
 code/evaluation/evaluation.md
 code/evaluation/usage_report.md
@@ -15,7 +16,16 @@ submission-stage/
 log.txt
 chat-transcript.md
 
+# Secrets and local config
+.env
+.env.*
+!.env.example
+
 # Python
 __pycache__/
 *.pyc
 .venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
