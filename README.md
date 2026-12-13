@@ -49,9 +49,13 @@ Start the local server from the repository root:
 python ui/server.py
 ```
 
-Then open `http://127.0.0.1:8000`. The server uses Python's standard library and the existing read-only backend database layer. Benchmark mode reads `dataset/` and the generated root `output.csv`; it clearly labels the synthetic challenge data. CSV imports are previewed and validated by the local server, then kept separately in browser storage. They are not advertising integrations. Theme choice is saved in the browser. Use Data Sources to switch workspaces, map CSV columns, or remove an import. Reports export CSV files in the browser.
+Then open `http://127.0.0.1:8000`. The server uses Python's standard library and the existing read-only backend database layer. Benchmark mode reads `dataset/` and the generated root `output.csv`; it clearly labels the synthetic challenge data. CSV imports are previewed and validated by the local server, then kept separately in IndexedDB. Legacy imports are migrated from localStorage on first load. Theme and selected workspace preferences stay in localStorage. The optional CSV `client` field groups campaigns and powers a client detail view; missing client names use the neutral “Imported workspace” label. Imports are not advertising integrations. Use Data Sources to switch workspaces, map columns, or remove an import. Reports export CSV files in the browser.
 
-The interface provides Overview, Clients, Campaigns and campaign detail, Performance, Experiments, Data Sources, Reports, and Settings. It uses only source fields available in the benchmark output; timelines and causal conclusions are not inferred when the evidence does not support them. CSV uploads are limited to 5 MB and 20,000 rows.
+The interface has four destinations: Overview, Campaigns, Data & Reports, and Settings. Performance, experiments, and evidence appear within campaign details, with technical identifiers collapsed under More details. Imported CSV workspaces provide descriptive analysis only; the recommendation engine is not run on arbitrary imports. CSV uploads are limited to 5 MB and 20,000 rows.
+
+### UI smoke check
+
+Run `python ui/server.py --port 8761` and open `http://127.0.0.1:8761/smoke_test.html` in a modern browser. The check exercises dashboard loading, the four destinations, campaign filters and detail, latest and manual decision dates, theme controls and persistence, CSV validation/mapping/cancel/import, imported grouping and IndexedDB persistence, workspace switching, CSV exports in both modes, clear confirmation, duplicate IDs, and uncaught browser errors. It uses port 8761 as an isolated browser origin and clears the test import when finished, leaving the normal port 8000 workspace untouched. For the detailed control inventory and limitations, see [`ui/CONTROL_AUDIT.md`](./ui/CONTROL_AUDIT.md).
 
 ## Dataset
 

@@ -20,6 +20,7 @@ BRIEFS = retrieval.BriefIndex()
 MAX_BODY = 5 * 1024 * 1024
 MAX_ROWS = 20_000
 FIELD_ALIASES = {
+    "client": ("client", "client_name", "advertiser", "account_name"),
     "campaign": ("campaign", "campaign_name", "campaign_id", "campaign title"),
     "advertisement": ("ad", "ad_name", "advertisement", "creative", "ad_id"),
     "spend": ("spend", "cost", "amount_spent", "ad spend"),

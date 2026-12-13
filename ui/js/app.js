@@ -2,7 +2,7 @@
   'use strict';
   const $ = (selector, root = document) => root.querySelector(selector);
   const app = $('#app');
-  const state = { benchmark: null, mode: 'benchmark', page: 'overview', selected: null, search: '', campaignQuery: '', client: 'all', objective: 'all', sort: 'name', imported: null, preview: null, fileText: '', fileName: '' };
+  const state = { attentionOnly:false, benchmark: null, mode: 'benchmark', page: 'overview', selected: null, selectedClient: '', search: '', campaignQuery: '', client: 'all', objective: 'all', sort: 'name', imported: null, preview: null, fileText: '', fileName: '', storageError: '' };
   const number = (n, digits = 0) => n == null || !Number.isFinite(Number(n)) ? 'Unavailable' : new Intl.NumberFormat(undefined, { maximumFractionDigits: digits }).format(Number(n));
   const money = n => n == null || !Number.isFinite(Number(n)) ? 'Unavailable' : new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(Number(n));
   const pct = n => n == null || !Number.isFinite(Number(n)) ? 'Unavailable' : `${number(n, 2)}%`;
@@ -10,27 +10,84 @@
   const activeData = () => state.mode === 'benchmark' ? state.benchmark : state.imported;
   const campaigns = () => state.mode === 'benchmark' ? (state.benchmark?.campaigns || []) : importAggregates();
   const allCases = () => state.mode === 'benchmark' ? campaigns().flatMap(c => c.cases) : [];
-  const setTheme = theme => { document.documentElement.dataset.theme = theme; localStorage.setItem('adwise-theme', theme); $('#theme-toggle').textContent = theme === 'dark' ? '☀' : '☾'; $('#theme-toggle').setAttribute('aria-label', `Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`); };
-  const savedTheme = localStorage.getItem('adwise-theme');
+  const IMPORT_DB = 'adwise-workspaces';
+  const IMPORT_STORE = 'imports';
+  function openImportDatabase() {
+    return new Promise((resolve, reject) => {
+      if (!window.indexedDB) { reject(new Error('IndexedDB is unavailable in this browser.')); return; }
+      const request = indexedDB.open(IMPORT_DB, 1);
+      let settled=false;
+      const timeout=setTimeout(()=>{settled=true;reject(new Error('Timed out while opening browser storage. Close other AdWise tabs and try again.'));},5000);
+      request.onupgradeneeded = () => { if (!request.result.objectStoreNames.contains(IMPORT_STORE)) request.result.createObjectStore(IMPORT_STORE); };
+      request.onsuccess = () => { if(settled){request.result.close();return;}settled=true;clearTimeout(timeout);resolve(request.result); };
+      request.onerror = () => { if(settled)return;settled=true;clearTimeout(timeout);reject(request.error || new Error('Could not open browser storage.')); };
+      request.onblocked = () => { if(settled)return;settled=true;clearTimeout(timeout);reject(new Error('Browser storage is blocked by another AdWise tab.')); };
+    });
+  }
+  async function readImportedWorkspace() {
+    const database = await openImportDatabase();
+    try {
+      const saved = await new Promise((resolve, reject) => {
+        const tx = database.transaction(IMPORT_STORE, 'readonly');
+        const request = tx.objectStore(IMPORT_STORE).get('current');
+        request.onsuccess = () => resolve(request.result || null);
+        request.onerror = () => reject(request.error || new Error('Could not read the imported workspace.'));
+      });
+      if (saved && Array.isArray(saved.rows)) return saved;
+      // Migrate a previous version once; do not leave the dataset in localStorage.
+      const legacy = localStorage.getItem('adwise-imported');
+      if (!legacy) return null;
+      const parsed = JSON.parse(legacy);
+      if (!parsed || !Array.isArray(parsed.rows)) { localStorage.removeItem('adwise-imported'); return null; }
+      await writeImportedWorkspace(parsed);
+      localStorage.removeItem('adwise-imported');
+      return parsed;
+    } finally { database.close(); }
+  }
+  async function writeImportedWorkspace(value) {
+    const database = await openImportDatabase();
+    try {
+      await new Promise((resolve, reject) => {
+        const tx = database.transaction(IMPORT_STORE, 'readwrite');
+        tx.objectStore(IMPORT_STORE).put(value, 'current');
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error || new Error('Browser storage rejected the imported data.'));
+        tx.onabort = () => reject(tx.error || new Error('Browser storage could not save the imported data.'));
+      });
+    } finally { database.close(); }
+  }
+  async function removeImportedWorkspace() {
+    const database = await openImportDatabase();
+    try {
+      await new Promise((resolve, reject) => {
+        const tx = database.transaction(IMPORT_STORE, 'readwrite');
+        tx.objectStore(IMPORT_STORE).delete('current');
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error || new Error('Could not remove the imported workspace.'));
+        tx.onabort = () => reject(tx.error || new Error('Could not remove the imported workspace.'));
+      });
+    } finally { database.close(); }
+  }
+  function saveWorkspaceMode(mode) { try { localStorage.setItem('adwise-mode', mode); } catch {} }
+  function setWorkspaceMode(mode) { state.mode=mode;saveWorkspaceMode(mode);state.client='all';state.objective='all';state.campaignQuery='';state.attentionOnly=false;state.sort='name';navigate('overview'); }
+  const setTheme = theme => { document.documentElement.dataset.theme = theme; try { localStorage.setItem('adwise-theme', theme); } catch { toast('Theme changed, but this browser could not save the preference.'); } $('#theme-toggle').textContent = theme === 'dark' ? '☀' : '◐'; $('#theme-toggle').setAttribute('aria-label', `Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`); if($('#theme-setting'))$('#theme-setting').checked=theme==='dark'; if($('#theme-status'))$('#theme-status').textContent=theme==='dark'?'Dark':'Light'; };
+  let savedTheme = null;
+  try { savedTheme = localStorage.getItem('adwise-theme'); } catch {}
   setTheme(savedTheme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
   $('#year').textContent = new Date().getFullYear();
   document.querySelectorAll('.nav-list a,.sidebar-bottom>a').forEach(a => { const label=a.textContent.trim(); a.setAttribute('aria-label',label); a.title=label; });
   $('#theme-toggle').addEventListener('click', () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'));
-  $('#mobile-menu').addEventListener('click', () => { if (innerWidth <= 760) $('#sidebar').classList.toggle('open'); else { $('#sidebar').classList.toggle('collapsed'); document.body.classList.toggle('sidebar-collapsed'); } });
-  $('#global-search').addEventListener('input', e => { state.search = e.target.value.trim().toLowerCase(); if (['campaigns', 'clients'].includes(state.page)) render(); });
-  $('#global-search').addEventListener('focus', e => e.currentTarget.parentElement.classList.add('open'));
-  $('#global-search').addEventListener('blur', e => e.currentTarget.parentElement.classList.remove('open'));
-  document.addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); $('#global-search').focus(); } });
+  $('#mobile-menu').addEventListener('click', e => { if (innerWidth <= 760) $('#sidebar').classList.toggle('open'); else { $('#sidebar').classList.toggle('collapsed'); document.body.classList.toggle('sidebar-collapsed'); } e.currentTarget.setAttribute('aria-expanded',String(innerWidth<=760?$('#sidebar').classList.contains('open'):!$('#sidebar').classList.contains('collapsed'))); });
+  document.addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.target.matches('label[for="import-file"]')){e.preventDefault();$('#import-file')?.click();}});
   document.addEventListener('click', e => {
+    if (e.target.closest('#review-recommendations')) { state.attentionOnly = true; navigate('campaigns'); }
+    if (e.target.closest('#show-all-campaigns')) { state.attentionOnly = false; navigate('campaigns'); }
     const nav = e.target.closest('[data-page]');
     if (nav) { e.preventDefault(); navigate(nav.dataset.page); }
     const open = e.target.closest('[data-campaign]');
-    if (open) { state.selected = open.dataset.campaign; navigate('campaign-detail'); }
+    if (open) { e.preventDefault(); state.selected = open.dataset.campaign; navigate('campaign-detail'); }
     const clientOpen = e.target.closest('[data-client]');
-    if (clientOpen && state.page === 'clients') { state.client = clientOpen.dataset.client; state.campaignQuery = ''; navigate('campaigns'); }
-    const close = e.target.closest('[data-close-modal]');
-    if (close) $('#modal-root').innerHTML = '';
-    if (e.target.id === 'modal-root' || e.target.classList.contains('modal-backdrop')) $('#modal-root').innerHTML = '';
+    if (clientOpen && state.page === 'clients') { state.selectedClient = clientOpen.dataset.client; navigate('client-detail'); }
   });
   document.addEventListener('change', e => {
     if (e.target.id === 'client-filter') { state.client = e.target.value; render(); }
@@ -44,47 +101,53 @@
   document.addEventListener('click', e => {
     if (e.target.closest('#confirm-import')) confirmImport();
     if (e.target.closest('#cancel-import')) { state.preview = null; render(); }
-    if (e.target.closest('#clear-import')) clearImport();
+    if (e.target.closest('#clear-import') && window.confirm('Clear the imported CSV from this browser?')) clearImport();
     if (e.target.closest('#export-campaigns')) exportCampaigns();
     if (e.target.closest('#export-recommendations')) exportRecommendations();
-    if (e.target.closest('#save-preferences')) toast('Display preferences are saved on this device.');
-    if (e.target.closest('#switch-benchmark')) { state.mode = 'benchmark'; render(); }
-    if (e.target.closest('#switch-imported')) { if (!state.imported) { navigate('data'); toast('Import a CSV to create an imported workspace.'); } else { state.mode = 'imported'; navigate('overview'); } }
+    if (e.target.closest('#switch-benchmark')) setWorkspaceMode('benchmark');
+    if (e.target.closest('#switch-imported-mode')&&state.imported) setWorkspaceMode('imported');
   });
 
   function navigate(page) {
     state.page = page;
     if (page === 'campaign-detail' && !state.selected) page = state.page = 'campaigns';
-    location.hash = page === 'campaign-detail' ? `campaigns/${encodeURIComponent(state.selected)}` : page;
-    $('#page-name').textContent = ({ overview: 'Overview', clients: 'Clients', campaigns: 'Campaigns', 'campaign-detail': 'Campaign detail', performance: 'Performance', experiments: 'Experiments', data: 'Data sources', reports: 'Reports', settings: 'Settings' })[page] || 'Overview';
-    document.querySelectorAll('.nav-list a').forEach(a => a.classList.toggle('active', a.dataset.page === (page === 'campaign-detail' ? 'campaigns' : page)));
-    $('#sidebar').classList.remove('open');
+    location.hash = page === 'campaign-detail' ? `campaigns/${encodeURIComponent(state.selected)}` : page === 'client-detail' ? `clients/${encodeURIComponent(state.selectedClient)}` : page;
+    syncNavigation(page);
     render();
+  }
+  function syncNavigation(page) {
+    $('#page-name').textContent = ({ overview: 'Overview', clients: 'Campaigns', 'client-detail': 'Campaign detail', campaigns: 'Campaigns', 'campaign-detail': 'Campaign recommendation', performance: 'Campaigns', experiments: 'Campaigns', data: 'Data & Reports', reports: 'Data & Reports', settings: 'Settings' })[page] || 'Overview';
+    const navPage = ['clients','client-detail','campaign-detail','performance','experiments'].includes(page) ? 'campaigns' : page === 'reports' ? 'data' : page;
+    document.querySelectorAll('.nav-list a').forEach(a => a.classList.toggle('active', a.dataset.page === navPage));
+    $('#sidebar').classList.remove('open');
   }
   function setModeHeader() {
     const mode = state.mode === 'benchmark' ? 'Benchmark' : 'Imported Data';
     $('#mode-chip').textContent = mode;
-    $('#notice').hidden = state.mode !== 'benchmark';
-    $('#notice').textContent = state.mode === 'benchmark' ? state.benchmark.notice : 'Imported Data — This workspace uses CSV data you imported. It is not a live advertising integration.';
   }
   const pageTitles = { overview: ['Good to see you.', 'A clear view of campaign decisions and the evidence behind them.'], clients: ['Clients', 'Explore client workspaces derived from the selected dataset.'], campaigns: ['Campaigns', 'Review objectives, budgets, recommendations, and evidence.'], performance: ['Performance', 'Compare measured outcomes and available budget evidence.'], experiments: ['Experiments', 'Review recorded comparisons and their reported results.'], data: ['Data sources', 'Choose a dataset workspace or import a CSV for separate analysis.'], reports: ['Reports', 'Export a useful snapshot of the data currently in view.'], settings: ['Settings', 'Set your workspace display and data preferences.'] };
   function heading(title, subtitle, action = '') { return `<div class="page-heading"><div><div class="eyebrow">${state.mode === 'benchmark' ? 'SYNTHETIC DATA WORKSPACE' : 'SEPARATE CSV WORKSPACE'}</div><h1>${esc(title)}</h1><p class="page-subtitle">${esc(subtitle)}</p></div>${action ? `<div class="heading-actions">${action}</div>` : ''}</div>`; }
   function metric(label, value, foot, icon) { return `<article class="metric-card"><div class="metric-top"><span>${esc(label)}</span><span class="metric-symbol">${icon}</span></div><div class="metric-value">${esc(value)}</div><div class="metric-foot">${foot}</div></article>`; }
+  function campaignAttention(c) {
+    const cases=c.cases||[];
+    if(c.issues>0 || cases.some(k=>(k.decision_metrics||[]).some(d=>d.secondary?.meets_limit===false)))return {rank:0,label:'Guardrail failed',description:'A reported secondary metric fails its limit.'};
+    if(cases.some(k=>(k.decision_metrics||[]).some(d=>[null,'pending','partial_window','projected','unavailable'].includes(d.primary?.status)||[null,'pending','partial_window','projected','unavailable'].includes(d.secondary?.status))))return {rank:1,label:'Evidence needs review',description:'Some measurements are unresolved or unavailable.'};
+    if(!c.recommendations || !cases.some(k=>(k.allocations||[]).length))return {rank:2,label:'No fundable placement',description:'The available plan leaves the budget unallocated.'};
+    return {rank:3,label:'Recommendation available',description:'Review the proposed allocation and supporting rationale.'};
+  }
   function panel(title, subtitle, content, action = '') { return `<section class="panel"><div class="panel-header"><div><h2>${esc(title)}</h2>${subtitle ? `<p>${esc(subtitle)}</p>` : ''}</div>${action}</div>${content}</section>`; }
   function recommendationRows(items, limit = 5) {
     const rows = items.flatMap(c => c.cases.map(k => ({ campaign: c, item: k }))).filter(x => x.item.allocations.length).slice(0, limit);
     return rows.length ? `<div class="recommendation-list">${rows.map(({ campaign: c, item: k }) => `<div class="recommendation"><div><div class="rec-title">${esc(c.name)} <span class="muted">· ${esc(k.allocations.map(a => adLabel(a.ad_variant_id)).join(', '))}</span></div><div class="rec-meta">${esc(c.client)} · ${esc(k.as_of)} · ${esc(k.objective.replaceAll('_', ' '))}</div></div><div class="rec-amount">${money(k.allocations.reduce((s, a) => s + (a.allocation_usd || 0), 0))}</div></div>`).join('')}</div>` : empty('No recommendations available', 'The selected data does not contain recommendation records.');
   }
   function overview() {
-    const data = activeData();
-    if (state.mode === 'imported') return importedOverview();
-    const items = campaigns(), cases = allCases();
-    const clients = new Set(items.map(c => c.client)).size;
-    const withEvidence = cases.flatMap(c => c.decision_metrics).filter(d => d.primary?.value != null).length;
-    const chartItems = [...items].sort((a, b) => b.budget - a.budget).slice(0, 9);
-    const max = Math.max(1, ...chartItems.map(c => c.budget));
-    const chart = chartItems.length ? `<div class="chart-area">${chartItems.map(c => `<div class="bar-group" title="${esc(c.name)} · ${money(c.allocated)} allocated · ${money(c.unallocated)} unallocated"><div class="bar" style="height:${Math.max(2, c.allocated / max * 88)}%"></div><div class="bar secondary" style="height:${Math.max(c.unallocated ? 2 : 0, c.unallocated / max * 88)}%"></div></div>`).join('')}</div><div class="chart-labels">${chartItems.map(c => `<span title="${esc(c.name)}">${esc(c.client.slice(0, 8))}</span>`).join('')}</div>` : empty('No campaign budget data', 'No benchmark campaign records are available.');
-    return `${heading(...pageTitles.overview, '<button class="btn" data-page="data">Manage data ↗</button>')}<div class="grid metric-grid">${metric('Clients', number(clients), `${number(items.length)} benchmark campaigns`, '♙')}${metric('Campaign cases', number(data.case_count), 'Decision requests in the benchmark', '▤')}${metric('Recommended cases', number(data.recommendation_count), `${number(data.case_count - data.recommendation_count)} held with no allocation`, '↗')}${metric('Budget left unallocated', money(data.unallocated), 'Sum of request budgets held back', '◎')}</div><div class="grid overview-grid">${panel('Budget allocation overview', 'Recommended and unallocated amounts across the largest campaign budgets.', `${chart}<div class="legend"><span><i></i>Recommended allocation</span><span><i class="teal"></i>Unallocated</span></div>`)}${panel('Recent recommendations', 'Plans grounded in records available by each decision cutoff.', recommendationRows(items, 5), '<a href="#campaigns" data-page="campaigns" class="table-link tiny">View all →</a>')}</div><div class="grid bottom-grid">${panel('Campaigns to review', 'Campaigns where the output contains a failed secondary-metric check.', attentionTable(items))}${panel('Evidence coverage', 'Primary metrics available in benchmark recommendation records.', `<div class="mini-stat"><strong>${number(withEvidence)}</strong><span>decision metric rows with a reported primary value</span></div><div class="quality-list"><div class="quality-item">Missing or unsettled values remain marked as unavailable or pending in the source plan.</div><div class="quality-item">Guardrail status is shown per ad and placement; unresolved checks are not treated as passes.</div></div>`)}</div>`;
+    const items=campaigns(), imported=state.mode==='imported';
+    if(imported)return importedOverview();
+    const attention=items.map(c=>({campaign:c,...campaignAttention(c)})).sort((a,b)=>a.rank-b.rank||a.campaign.name.localeCompare(b.campaign.name));
+    const needs=attention.filter(x=>x.rank<3).length;
+    const allocation=items.reduce((n,c)=>n+(c.allocated||0),0),unallocated=items.reduce((n,c)=>n+(c.unallocated||0),0);
+    const actions=attention.slice(0,6);
+    return `${heading('Good to see you','Here is what needs a look across your campaigns.',`<span class="source-label">${esc(state.benchmark.notice)}</span>`)}<div class="grid metric-grid">${metric('Campaigns analysed',number(items.length),'Campaigns in this benchmark','')}${metric('Campaigns needing attention',number(needs),'Failed, unresolved, or unfunded decisions','')}${metric('Recommended budget allocation',money(allocation),'From available recommendation records','')}${metric('Budget left unallocated',money(unallocated),'Held back in the source plans','')}</div><div class="panel next-actions"><div class="panel-header"><div><h2>Your next actions</h2><p>Start with failed guardrails and unresolved evidence.</p></div><button class="btn btn-primary" id="review-recommendations">Review recommendations</button></div>${actions.length?`<div class="action-list">${actions.map(x=>`<div class="action-row"><div><strong>${esc(x.campaign.name)}</strong><span class="campaign-client">${esc(x.campaign.client)} · ${esc(x.label)} · ${esc(x.description)}</span></div><a class="btn btn-sm" href="#campaigns/${encodeURIComponent(x.campaign.id)}" data-campaign="${esc(x.campaign.id)}">Review campaign</a></div>`).join('')}</div>`:empty('All caught up','There are no benchmark campaign decisions to review.')}</div>`;
   }
   function empty(title, text) { return `<div class="empty-state"><div class="empty-icon">◌</div><h3>${esc(title)}</h3><div>${esc(text)}</div></div>`; }
   function attentionTable(items) {
@@ -93,48 +156,66 @@
     return `<div class="table-wrap"><table><thead><tr><th>Campaign</th><th>Client</th><th>Flags</th></tr></thead><tbody>${rows.map(c => `<tr><td><a class="table-link" data-campaign="${esc(c.id)}">${esc(c.name)}</a></td><td>${esc(c.client)}</td><td><span class="badge warning">${c.issues} failed</span></td></tr>`).join('')}</tbody></table></div>`;
   }
   function clientsPage() {
-    const grouped = new Map();
-    campaigns().forEach(c => { const item = grouped.get(c.client) || { name: c.client, campaigns: [], budget: 0, allocated: 0 }; item.campaigns.push(c); item.budget += c.budget || 0; if (c.allocated != null) item.allocated += c.allocated; grouped.set(c.client, item); });
-    const list = [...grouped.values()].filter(c => !state.search || c.name.toLowerCase().includes(state.search));
-    return `${heading(...pageTitles.clients)}<div class="grid client-grid">${list.length ? list.map(c => `<article class="campaign-card client-card" data-client="${esc(c.name)}"><div class="client-avatar">${esc(c.name.slice(0, 1).toUpperCase())}</div><h2>${esc(c.name)}</h2><p>${c.campaigns.length} campaign${c.campaigns.length === 1 ? '' : 's'} · ${state.mode==='benchmark'?money(c.budget)+' total request budget':money(c.budget)+' imported spend'}</p><div class="client-foot"><span>${state.mode==='benchmark'?money(c.allocated)+' recommended':'Imported data'}</span><span>Open campaigns →</span></div></article>`).join('') : empty('No matching clients', 'Try another search term.')}</div>`;
+    const grouped=new Map();
+    campaigns().forEach(c=>{
+      const item=grouped.get(c.client)||{name:c.client,campaigns:[],budget:0,hasBudget:false,allocated:0};
+      item.campaigns.push(c);
+      if(c.budget!=null){item.budget+=c.budget;item.hasBudget=true;}
+      if(c.allocated!=null)item.allocated+=c.allocated;
+      grouped.set(c.client,item);
+    });
+    const list=[...grouped.values()].filter(c=>!state.search||c.name.toLowerCase().includes(state.search));
+    return `${heading(...pageTitles.clients)}<div class="grid client-grid">${list.length?list.map(c=>`<button type="button" class="campaign-card client-card" data-client="${esc(c.name)}"><div class="client-avatar">${esc(c.name.slice(0,1).toUpperCase())}</div><h2>${esc(c.name)}</h2><p>${c.campaigns.length} campaign${c.campaigns.length===1?'':'s'} · ${c.hasBudget?money(c.budget):'Unavailable'} ${state.mode==='benchmark'?'total request budget':'imported spend'}</p><div class="client-foot"><span>${state.mode==='benchmark'?money(c.allocated)+' recommended':'Imported data'}</span><span>Open client →</span></div></button>`).join(''):empty('No matching clients','Try another search term.')}</div>`;
+  }
+  function clientDetailPage() {
+    const client=state.selectedClient;
+    const items=campaigns().filter(c=>c.client===client);
+    if(!items.length)return `${heading('Client not found','This client is not present in the selected workspace.')}<button class="btn" data-page="clients">Back to clients</button>`;
+    const imported=state.mode==='imported';
+    const spend=imported?sumField(items.flatMap(c=>c.rows||[]),'spend'):null;
+    const cases=items.flatMap(c=>c.cases||[]);
+    const decisions=imported?[]:cases.flatMap(c=>c.decision_metrics||[]);
+    const primary=decisions.filter(d=>d.primary?.value!=null).length;
+    const allocations=imported?null:items.reduce((sum,c)=>sum+(c.allocated||0),0);
+    const cards=items.map(c=>`<article class="campaign-card client-campaign"><div><div class="campaign-title"><a class="table-link" data-campaign="${esc(c.id)}">${esc(c.name)}</a></div><div class="campaign-client">${imported?`${number(c.rows.length)} imported row(s)`: `${number(c.cases.length)} scored decision(s)`}</div></div><div class="client-foot"><span>${imported?money(c.budget)+' imported spend':money(c.allocated)+' recommended'}</span><a class="table-link" data-campaign="${esc(c.id)}">Open →</a></div></article>`).join('');
+    return `${heading(client,`${number(items.length)} associated campaign(s)`, '<button class="btn btn-sm" data-page="clients">← Clients</button>')}<div class="grid metric-grid">${metric('Campaigns',number(items.length),'From the selected workspace','▤')}${metric(imported?'Imported spend':'Request budget',money(imported?spend:items.reduce((sum,c)=>sum+(c.budget||0),0)),imported?'Sum of mapped spend values':'Sum of scored request budgets','◎')}${metric(imported?'Imported rows':'Recommended allocation',number(imported?cases.length:allocations,imported?0:2),imported?'CSV rows associated with this client':'From the generated recommendation output','↗')}${metric('Primary metric records',imported?'Unavailable':number(primary),imported?'Not derived from imported CSVs':'Rows with a reported primary value','⌁')}</div><div class="grid client-campaign-list">${cards}</div>${imported?'<div class="quality-item section-gap">Imported Data. Client names come from the mapped CSV column; when absent, rows use the “Imported workspace” label.</div>':''}`;
   }
   function campaignPage() {
-    let items = campaigns().filter(c => (!state.client || state.client === 'all' || c.client === state.client) && (!state.objective || state.objective === 'all' || c.cases.some(k => k.objective === state.objective)) && (!state.campaignQuery || `${c.name} ${c.client}`.toLowerCase().includes(state.campaignQuery)) && (!state.search || `${c.name} ${c.client}`.toLowerCase().includes(state.search)));
-    items = [...items].sort((a, b) => state.sort === 'budget' ? (b.budget||0) - (a.budget||0) : state.sort === 'recommendations' ? b.recommendations - a.recommendations : a.name.localeCompare(b.name));
-    const clients = [...new Set(campaigns().map(c => c.client))].sort();
-    const objectives = [...new Set(allCases().map(c => c.objective).filter(Boolean))].sort();
-    const imported = state.mode === 'imported';
-    const rows = items.map(c => imported
-      ? `<tr><td><div class="campaign-title"><a class="table-link" data-campaign="${esc(c.id)}">${esc(c.name)}</a></div><div class="campaign-client">Imported workspace</div></td><td>${number(c.cases.length)}</td><td>${money(c.budget)}</td><td><span class="badge neutral">Imported data</span></td><td><a class="table-link" data-campaign="${esc(c.id)}">Details →</a></td></tr>`
-      : `<tr><td><div class="campaign-title"><a class="table-link" data-campaign="${esc(c.id)}">${esc(c.name)}</a></div><div class="campaign-client">${esc(c.client)}</div></td><td>${esc(c.cases[0]?.objective?.replaceAll('_', ' ') || 'Unavailable')}</td><td>${number(c.cases.length)}</td><td>${money(c.budget)}</td><td>${money(c.allocated)}</td><td>${money(c.unallocated)}</td><td><span class="badge ${c.recommendations ? '' : 'neutral'} dot">${c.recommendations ? 'Recommended' : 'Held back'}</span></td><td><a class="table-link" data-campaign="${esc(c.id)}">Details →</a></td></tr>`).join('');
-    return `${heading(...pageTitles.campaigns, '<button class="btn" id="export-campaigns">Export CSV ↓</button>')}<div class="filters"><input id="campaign-filter" class="control filter-search" type="search" value="${esc(state.campaignQuery)}" placeholder="Search campaign or client"><select class="control" id="client-filter"><option value="all">All clients</option>${clients.map(c => `<option value="${esc(c)}" ${state.client === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>${imported?'':`<select class="control" id="objective-filter"><option value="all">All objectives</option>${objectives.map(o => `<option value="${esc(o)}" ${state.objective === o ? 'selected' : ''}>${esc(o.replaceAll('_', ' '))}</option>`).join('')}</select>`}<select class="control" id="sort-filter"><option value="name" ${state.sort === 'name' ? 'selected' : ''}>Sort: name</option><option value="budget" ${state.sort === 'budget' ? 'selected' : ''}>Sort: ${imported?'spend':'budget'}</option>${imported?'':`<option value="recommendations" ${state.sort === 'recommendations' ? 'selected' : ''}>Sort: recommendations</option>`}</select><span class="results-count">${number(items.length)} campaigns</span></div><div class="table-wrap"><table><thead><tr>${imported?'<th>Campaign</th><th>Rows</th><th>Imported spend</th><th>Source</th><th></th>':'<th>Campaign</th><th>Objective</th><th>Requests</th><th>Budget</th><th>Recommended</th><th>Unallocated</th><th>Status</th><th></th>'}</tr></thead><tbody id="campaign-table-body">${rows || `<tr><td colspan="${imported?5:8}">${empty('No campaigns match', 'Adjust your filters or search.')}</td></tr>`}</tbody></table></div><div class="pagination-note">${imported?'Imported CSV rows are grouped by the mapped campaign field; no benchmark recommendations are shown.':'Budget and recommendations are totals across scored requests. Open a campaign to inspect individual cutoffs and evidence.'}</div>`;
-  }
-  function updateCampaignRows() {
-    const value=$('#campaign-filter')?.value.toLowerCase()||''; state.campaignQuery=value;
-    let all=[...campaigns()].filter(c=>(!state.client||state.client==='all'||c.client===state.client)&&(!state.objective||state.objective==='all'||state.mode==='imported'||c.cases.some(k=>k.objective===state.objective))&&(!value||`${c.name} ${c.client}`.toLowerCase().includes(value))&&(!state.search||`${c.name} ${c.client}`.toLowerCase().includes(state.search)));
-    all.sort((a,b)=>state.sort==='budget'?(b.budget||0)-(a.budget||0):state.sort==='recommendations'?b.recommendations-a.recommendations:a.name.localeCompare(b.name));
-    const body=$('#campaign-table-body'); if(!body)return;
     const imported=state.mode==='imported';
-    body.innerHTML=all.length?all.map(c=>imported
-      ? `<tr><td><div class="campaign-title"><a class="table-link" data-campaign="${esc(c.id)}">${esc(c.name)}</a></div><div class="campaign-client">Imported workspace</div></td><td>${number(c.cases.length)}</td><td>${money(c.budget)}</td><td><span class="badge neutral">Imported data</span></td><td><a class="table-link" data-campaign="${esc(c.id)}">Details →</a></td></tr>`
-      : `<tr><td><div class="campaign-title"><a class="table-link" data-campaign="${esc(c.id)}">${esc(c.name)}</a></div><div class="campaign-client">${esc(c.client)}</div></td><td>${esc(c.cases[0]?.objective?.replaceAll('_',' ')||'')}</td><td>${c.cases.length}</td><td>${money(c.budget)}</td><td>${money(c.allocated)}</td><td>${money(c.unallocated)}</td><td><span class="badge ${c.recommendations?'':'neutral'}">${c.recommendations?'Recommended':'Held back'}</span></td><td><a class="table-link" data-campaign="${esc(c.id)}">Details →</a></td></tr>`).join(''):`<tr><td colspan="${imported?5:8}">No campaigns match.</td></tr>`;
+    let items=campaigns().filter(c=>(!state.client||state.client==='all'||c.client===state.client)&&(!state.objective||state.objective==='all'||c.cases.some(k=>k.objective===state.objective))&&(!state.campaignQuery||`${c.name} ${c.client}`.toLowerCase().includes(state.campaignQuery))&&(!state.attentionOnly||(state.mode==='benchmark'&&campaignAttention(c).rank<3)));
+    items.sort((a,b)=>state.sort==='budget'?(b.budget||0)-(a.budget||0):a.name.localeCompare(b.name));
+    const clients=[...new Set(campaigns().map(c=>c.client).filter(Boolean))].sort(),objectives=[...new Set(allCases().map(c=>c.objective).filter(Boolean))].sort();
+    const rows=items.map(c=>campaignRow(c,imported)).join('');
+    return `${heading('Campaigns',imported?'Explore descriptive results from your CSV. No recommendation is generated for imported data.':'Search campaigns and open a decision to understand its recommendation.')}<div class="filters"><label class="sr-only" for="campaign-filter">Search campaigns or clients</label><input id="campaign-filter" class="control filter-search" type="search" value="${esc(state.campaignQuery)}" placeholder="Search campaigns or clients"><label class="sr-only" for="client-filter">Filter by client</label><select class="control" id="client-filter"><option value="all">All clients</option>${clients.map(c=>`<option value="${esc(c)}" ${state.client===c?'selected':''}>${esc(c)}</option>`).join('')}</select>${imported?'':`<label class="sr-only" for="objective-filter">Filter by objective</label><select class="control" id="objective-filter"><option value="all">All objectives</option>${objectives.map(o=>`<option value="${esc(o)}" ${state.objective===o?'selected':''}>${esc(o.replaceAll('_',' '))}</option>`).join('')}</select>`}<label class="sr-only" for="sort-filter">Sort campaigns</label><select class="control" id="sort-filter"><option value="name" ${state.sort==='name'?'selected':''}>Sort: name</option><option value="budget" ${state.sort==='budget'?'selected':''}>Sort: ${imported?'spend':'budget'}</option></select>${state.attentionOnly?'<button class="btn" id="show-all-campaigns">Show all campaigns</button>':''}<span class="results-count">${number(items.length)} campaigns</span></div><div class="table-wrap"><table><thead><tr><th>Campaign</th><th>Client</th><th>Primary objective</th><th>Recommended allocation</th><th>Status</th><th></th></tr></thead><tbody id="campaign-table-body">${rows||'<tr><td colspan="6">No campaigns match these filters.</td></tr>'}</tbody></table></div><p class="pagination-note">${imported?'Imported CSVs support descriptive analysis only; no benchmark recommendation is shown.':'Amounts reflect source plans. AdWise does not change advertising accounts or budgets.'}</p>`;
+  }
+  function campaignRow(c,imported=state.mode==='imported') {const href=`#campaigns/${encodeURIComponent(c.id)}`,a=imported?null:campaignAttention(c);return `<tr><td><a class="table-link" href="${href}" data-campaign="${esc(c.id)}">${esc(c.name)}</a></td><td><a class="table-link" href="#clients/${encodeURIComponent(c.client||'')}" data-client="${esc(c.client||'')}">${esc(c.client||'Unavailable')}</a></td><td>${esc(imported?'Descriptive CSV':(c.cases[0]?.objective?.replaceAll('_',' ')||'Unavailable'))}</td><td>${imported?'Unavailable':money(c.allocated)}</td><td><span class="badge ${imported?'neutral':a.rank<2?'warning':''}">${imported?'Descriptive only':esc(a.label)}</span></td><td><a class="btn btn-sm" href="${href}" data-campaign="${esc(c.id)}">${imported?'View details':'View recommendation'}</a></td></tr>`;}
+  function updateCampaignRows() {
+    const value=$('#campaign-filter')?.value.toLowerCase()||'';state.campaignQuery=value;
+    let all=campaigns().filter(c=>(!state.client||state.client==='all'||c.client===state.client)&&(!state.objective||state.objective==='all'||state.mode==='imported'||c.cases.some(k=>k.objective===state.objective))&&(!value||`${c.name} ${c.client}`.toLowerCase().includes(value))&&(!state.attentionOnly||(state.mode==='benchmark'&&campaignAttention(c).rank<3)));
+    all.sort((a,b)=>state.sort==='budget'?(b.budget||0)-(a.budget||0):a.name.localeCompare(b.name));
+    const body=$('#campaign-table-body');if(body)body.innerHTML=all.map(c=>campaignRow(c)).join('')||'<tr><td colspan="6">No campaigns match these filters.</td></tr>';
   }
 
   function metricBlock(m, secondary = false) { if (!m) return '<span class="muted">Unavailable</span>'; const status = m.status || 'unavailable'; return `<div class="objective-box"><strong>${esc(m.name || 'Metric')}</strong><div>${m.value == null ? 'Value unavailable' : `${esc(number(m.value, 2))} ${esc(m.unit || '')}`} <span class="badge ${status === 'confirmed' ? '' : 'warning'}">${esc(status.replaceAll('_', ' '))}</span></div>${secondary ? `<div class="tiny">Limit ${esc(m.operator || '')} ${esc(number(m.limit, 2))}${m.unit === 'percent' ? '%' : ''} · ${m.meets_limit == null ? 'not established' : m.meets_limit ? 'meets limit' : 'fails limit'}</div>` : ''}</div>`; }
   function adLabel(id) { const item = state.benchmark?.ad_catalog?.[id]; return item?.name ? `${item.name}${item.cta ? ` · ${item.cta}` : ''}` : 'Advertisement details unavailable'; }
   function scopeLabel(id) { const s = state.benchmark?.scope_catalog?.[id]; if (!s) return 'Placement details unavailable'; return [s.region, s.country, s.platform, s.channel, s.device, s.language].filter(Boolean).join(' · ') || 'Placement details unavailable'; }
   function detailPage() {
-    if (state.mode === 'imported') return importedCampaignDetail();
-    const campaign = campaigns().find(c => c.id === state.selected);
-    if (!campaign) return `${heading('Campaign not found', 'This campaign is not in the selected workspace.')}<button class="btn" data-page="campaigns">Back to campaigns</button>`;
-    const cases = campaign.cases;
-    const activeCase = cases.find(c => c.case_id === state.detailCase) || cases.at(-1);
-    state.detailCase = activeCase?.case_id;
-    const allAllocs = activeCase?.allocations || [];
-    const decisions = activeCase?.decision_metrics || [];
-    const guardrailIssues = decisions.filter(d => d.secondary?.meets_limit === false).length;
-    const caseOptions = cases.map(k => `<option value="${esc(k.case_id)}" ${activeCase?.case_id === k.case_id ? 'selected' : ''}>${esc(k.as_of)} · ${money(k.budget)}</option>`).join('');
-    return `${heading(campaign.name, `${campaign.client} · ${number(cases.length)} scored decision${cases.length === 1 ? '' : 's'}`, '<button class="btn btn-sm" data-page="campaigns">← Campaigns</button>')}<div class="detail-hero"><div class="eyebrow">CAMPAIGN SUMMARY</div><h2>${esc(campaign.name)}</h2><p class="page-subtitle">${esc(campaign.client)} · ${esc(activeCase?.objective?.replaceAll('_', ' ') || 'Objective unavailable')}</p><div class="detail-kpis"><div class="detail-kpi"><small>Request budget</small><strong>${money(activeCase?.budget)}</strong></div><div class="detail-kpi"><small>Recommended allocation</small><strong>${money(allAllocs.reduce((s, a) => s + (a.allocation_usd || 0), 0))}</strong></div><div class="detail-kpi"><small>Unallocated</small><strong>${money(activeCase?.unallocated)}</strong></div><div class="detail-kpi"><small>Secondary limit</small><strong>${esc(activeCase?.secondary_operator || '')} ${pct(activeCase?.secondary_limit)}</strong></div></div></div><div class="filters"><label class="muted tiny" for="detail-case">Decision cutoff</label><select id="detail-case" class="control">${caseOptions}</select><span class="badge ${guardrailIssues ? 'warning' : ''}">${guardrailIssues ? `${guardrailIssues} guardrail issue(s)` : 'No reported failed checks'}</span></div><div class="grid two-column"><div class="grid">${panel('Objective & constraints', '', `<div class="objective-box"><strong>Optimize</strong><br>${esc(activeCase?.objective?.replaceAll('_', ' ') || 'Unavailable')} · ${esc(activeCase?.success_event || '')}</div><div class="quality-list"><div class="quality-item">Cutoff ${esc(activeCase?.as_of || 'unavailable')} · Decision deadline ${esc(activeCase?.deadline || 'not specified')}</div><div class="quality-item">Guardrail: ${esc(activeCase?.secondary_metric || 'unavailable')} ${esc(activeCase?.secondary_operator || '')} ${pct(activeCase?.secondary_limit)}</div><div class="quality-item">Requested budget ${money(activeCase?.budget)} · held back ${money(activeCase?.unallocated)}</div></div>`)}${panel('Metric evidence', 'Values and statuses copied from the recommendation record.', decisions.length ? `<div class="recommendation-list">${decisions.map(d => `<div class="recommendation"><div><strong>${esc(adLabel(d.ad_variant_id))} · ${esc(scopeLabel(d.scope?.scope_id))}</strong><div class="tiny muted">Primary</div>${metricBlock(d.primary)}<div class="tiny muted" style="margin-top:8px">Secondary guardrail</div>${metricBlock(d.secondary, true)}<details class="tiny"><summary>Advanced identifiers</summary>${esc(d.ad_variant_id || '')} · ${esc(d.scope?.scope_id || '')}</details></div><span class="badge ${d.secondary?.meets_limit === false ? 'warning' : ''}">${d.secondary?.meets_limit === false ? 'Held back' : d.secondary?.meets_limit === true ? 'Guardrail met' : 'Needs review'}</span></div>`).join('')}</div>` : empty('No metric records', 'This output row has no decision metric entries.'))}</div><div class="grid">${panel('Advertisement comparison', 'Recommended placements and amounts from the scored decision.', allAllocs.length ? `<div class="table-wrap"><table><thead><tr><th>Advertisement</th><th>Placement</th><th>Allocation</th></tr></thead><tbody>${allAllocs.map(a => `<tr><td>${esc(adLabel(a.ad_variant_id))}<details class="tiny"><summary>Advanced ID</summary>${esc(a.ad_variant_id)}</details></td><td>${esc(scopeLabel(a.scope?.scope_id))}<details class="tiny"><summary>Advanced ID</summary>${esc(a.scope?.scope_id || '')}</details></td><td>${money(a.allocation_usd)}</td></tr>`).join('')}</tbody></table></div>` : empty('No ads funded', 'The available evidence led the engine to hold this request budget back.'))}${panel('Recommendation', '', `<p>${esc(activeCase?.rationale || 'No rationale was included in the source output.')}</p><div class="eyebrow section-gap">CREATIVE RECOMMENDATIONS</div>${activeCase?.creative?.length ? activeCase.creative.map(x => `<div class="evidence-item"><strong>${esc(x.element)}</strong> · ${esc(x.proposed_change)}${x.reference ? `<div class="tiny muted">Reference: ${esc(x.reference)}</div>` : ''}</div>`).join('') : '<div class="muted tiny">No creative change was recommended.</div>'}`)}${panel('Experiments & comparisons', 'Completed findings and proposed tests from the source plan.', experimentEntries(activeCase?.comparisons || []))}${panel('Evidence & limitations', 'Record identifiers are available for audit. They are not campaign names.', evidenceEntries(activeCase))}</div></div><details class="panel section-gap"><summary>Advanced details</summary><div class="quality-list"><div class="quality-item">Campaign identifier: ${esc(campaign.id)}</div><div class="quality-item">Request identifier: ${esc(activeCase?.case_id || '')}</div><div class="quality-item">As of: ${esc(activeCase?.as_of || '')}</div></div><pre class="json-view">${esc(JSON.stringify(activeCase?.evidence || [], null, 2))}</pre></details>`;
+    if(state.mode==='imported')return importedCampaignDetail();
+    const campaign=campaigns().find(c=>c.id===state.selected);
+    if(!campaign)return `${heading('Campaign not found','This campaign is not in the selected workspace.')}<a class="btn" href="#campaigns" data-page="campaigns">Back to campaigns</a>`;
+    const cases=campaign.cases,latestCase=[...cases].sort((a,b)=>(b.as_of||'').localeCompare(a.as_of||''))[0];
+    const activeCase=cases.find(c=>c.case_id===state.detailCase)||latestCase;state.detailCase=activeCase?.case_id;
+    const decisions=activeCase?.decision_metrics||[],allocations=activeCase?.allocations||[];
+    const failed=decisions.filter(d=>d.secondary?.meets_limit===false);
+    const unresolved=decisions.filter(d=>[d.primary,d.secondary].some(m=>m&&(m.value==null||(m.status&&m.status!=='confirmed')))||d.secondary?.meets_limit==null);
+    const failedKeys=new Set(failed.map(d=>`${d.ad_variant_id||''}|${d.scope?.scope_id||''}`));
+    const withheld=allocations.filter(a=>failedKeys.has(`${a.ad_variant_id||''}|${a.scope?.scope_id||''}`));
+    const safeAllocations=allocations.filter(a=>!failedKeys.has(`${a.ad_variant_id||''}|${a.scope?.scope_id||''}`));
+    const allocated=safeAllocations.reduce((sum,a)=>sum+(a.allocation_usd||0),0);
+    const caseOptions=[...cases].sort((a,b)=>(b.as_of||'').localeCompare(a.as_of||'')).map(k=>`<option value="${esc(k.case_id)}" ${k.case_id===activeCase?.case_id?'selected':''}>${esc(k.as_of||'Decision date unavailable')} ? ${money(k.budget)}</option>`).join('');
+    const metricRows=decisions.map(d=>`<div class="quality-item"><strong>${esc(adLabel(d.ad_variant_id))}</strong><p>Primary metric: ${esc(d.primary?.name||'Unavailable')} ? ${d.primary?.value==null?'Unavailable':esc(number(d.primary.value,2))} (${esc(d.primary?.status||'status unavailable')})</p><p>Guardrail: ${esc(d.secondary?.name||activeCase?.secondary_metric||'Unavailable')} ? ${d.secondary?.value==null?'Unavailable':esc(number(d.secondary.value,2))}; ${d.secondary?.meets_limit===false?'Failed':d.secondary?.meets_limit===true?'Met':'not established'}.</p></div>`).join('');
+    const allocationRows=safeAllocations.length?safeAllocations.map(a=>`<tr><td>${esc(adLabel(a.ad_variant_id))}</td><td>${esc(scopeLabel(a.scope?.scope_id))}</td><td>${money(a.allocation_usd)}</td></tr>`).join(''):'<tr><td colspan="3">No placement is funded in this plan.</td></tr>';
+    return `${heading(campaign.name,`${campaign.client} · ${esc(activeCase?.objective?.replaceAll('_',' ')||'Objective unavailable')}`,'<a class="btn btn-sm" href="#campaigns" data-page="campaigns">Back to campaigns</a>')}<div class="filters"><label for="detail-case">Decision date</label><select id="detail-case" class="control">${caseOptions}</select></div><section class="detail-section"><div class="eyebrow">A · THE RECOMMENDATION</div><div class="grid metric-grid detail-kpis">${metric('Recommended allocation',money(allocated),'From the available plan','')}${metric('Left unallocated',money((activeCase?.unallocated||0)+withheld.reduce((n,a)=>n+(a.allocation_usd||0),0)),'Budget held back by the source plan or guardrail review','')}${metric('Recommendation status',withheld.length||unresolved.length?'Needs review':allocations.length?'Available':'No placement funded',withheld.length?'A failed-guardrail placement is withheld':unresolved.length?'Evidence is incomplete':'As recorded in the source plan','')}${metric('Decision date',activeCase?.as_of||'Unavailable','Latest date selected by default','')}</div>${withheld.length?`<div class="quality-item error" role="alert">${withheld.length} proposed placement(s) match a failed guardrail and are withheld from the displayed recommendation. Review source details before acting.</div>`:''}<div class="table-wrap"><table><thead><tr><th>Placement</th><th>Where it would run</th><th>Amount</th></tr></thead><tbody>${allocationRows}</tbody></table></div><p class="muted">AdWise provides decision support only. It has not changed an advertising budget.</p></section><section class="detail-section"><h2>B ? Why AdWise recommends this</h2><p>${esc(activeCase?.rationale||'The source plan does not include a written rationale.')}</p><p><strong>Goal:</strong> ${esc(activeCase?.objective?.replaceAll('_',' ')||'Unavailable')} ? ${esc(activeCase?.success_event||'Success measure unavailable')}</p><p><strong>Primary metric:</strong> ${esc(activeCase?.decision_metrics?.find(d=>d.primary)?.primary?.name||activeCase?.objective||'Unavailable')}.</p><p><strong>Guardrail:</strong> ${esc(activeCase?.secondary_metric||'Unavailable')} ${esc(activeCase?.secondary_operator||'')} ${activeCase?.secondary_limit==null?'limit unavailable':pct(activeCase.secondary_limit)}. Missing results remain unavailable, not zero.</p><details class="evidence-reveal"><summary>Why this recommendation?</summary><p>Source evidence recorded for this decision:</p>${evidenceEntries(activeCase)}</details></section><section class="detail-section"><h2>C ? What should be watched</h2>${failed.length?`<div class="quality-item error"><strong>Failed guardrails (${failed.length})</strong><p>At least one measured secondary metric is outside its required limit.</p></div>`:''}${unresolved.length?`<div class="quality-item warning"><strong>Unresolved or missing evidence (${unresolved.length})</strong><p>Some measurements are pending, incomplete, or unavailable. Treat them as unknown.</p></div>`:''}${!allocations.length?'<div class="quality-item warning"><strong>No fundable placement</strong><p>The plan leaves the decision budget unallocated.</p></div>':''}${!failed.length&&!unresolved.length&&allocations.length?'<div class="quality-item ok">No failed or unresolved guardrail is recorded for this decision.</div>':''}<div class="quality-item">Amount left unallocated: ${money(activeCase?.unallocated)}. Any restrictions are reflected in the source allocation and rationale.</div></section><details class="detail-section"><summary>D ? More details</summary><h3>Metric records</h3>${metricRows||'<p>There are no measurement records in this plan.</p>'}<h3>Creative recommendations</h3>${activeCase?.creative?.length?activeCase.creative.map(x=>`<p><strong>${esc(x.element)}</strong>: ${esc(x.proposed_change)}${x.reference?` ? Source: ${esc(x.reference)}`:''}</p>`).join(''):'<p>No creative recommendation was included in the source plan.</p>'}<h3>Comparisons and experiments</h3>${experimentEntries(activeCase?.comparisons||[])}<h3>Advertisement and placement details</h3><div class="table-wrap"><table><thead><tr><th>Advertisement</th><th>Placement</th><th>Allocation</th></tr></thead><tbody>${allocations.map(a=>`<tr><td>${esc(adLabel(a.ad_variant_id))}<details><summary>Identifier</summary>${esc(a.ad_variant_id||'Unavailable')}</details></td><td>${esc(scopeLabel(a.scope?.scope_id))}<details><summary>Identifier</summary>${esc(a.scope?.scope_id||'Unavailable')}</details></td><td>${money(a.allocation_usd)}</td></tr>`).join('')}</tbody></table></div><p>Decision request identifier: <code>${esc(activeCase?.case_id||'Unavailable')}</code> ? Campaign identifier: <code>${esc(campaign.id)}</code>.</p></details>`;
   }
   function importedCampaignDetail() {
     const campaign=campaigns().find(c=>c.id===state.selected);
@@ -174,11 +255,9 @@
   function findCampaignId(name) { return campaigns().find(c=>c.name===name)?.id||''; }
   function dataPage() {
     const imported=state.imported;
-    let importBody='';
-    if (state.preview) importBody=renderMapping();
-    else if (imported) importBody=`<div class="quality-list"><div class="quality-item ok">${number(imported.row_count)} imported rows · ${esc(imported.filename)} · Stored in this browser only.</div><div class="quality-item">Mapped fields: ${esc(Object.keys(imported.mapping||{}).join(', ')||'none')}.</div></div><div style="margin-top:13px"><button class="btn btn-primary" id="switch-imported">Open imported workspace</button> <button class="btn" id="clear-import">Clear imported workspace</button></div>`;
-    else importBody=`<div class="upload-zone" id="upload-zone"><div class="upload-icon">↑</div><strong>Import a CSV file</strong><p>Choose a local CSV, review detected columns, map supported fields, and confirm to keep it in a separate workspace.</p><label class="btn btn-primary" for="import-file">Choose CSV file</label><input id="import-file" type="file" accept=".csv,text/csv"><div class="tiny muted" style="margin-top:10px">Maximum 5 MB · 20,000 rows · data stays in this browser and is not sent to an ad platform.</div></div>`;
-    return `${heading(...pageTitles.data)}<div class="grid two-column"><div class="panel"><div class="panel-header"><div><h2>Current workspace</h2><p>Benchmark and imported data remain completely separate.</p></div></div><div class="objective-box"><strong>${state.mode==='benchmark'?'Benchmark Mode':'Imported Data'}</strong><br>${state.mode==='benchmark'?esc(state.benchmark.notice):'CSV data you imported. This is not a live advertising integration.'}</div><div style="margin-top:13px"><button class="btn ${state.mode==='benchmark'?'btn-primary':''}" id="switch-benchmark">Use benchmark</button> <button class="btn ${state.mode==='imported'?'btn-primary':''}" id="switch-imported" ${imported?'':'disabled'}>Use imported data</button></div></div><div class="panel"><div class="panel-header"><div><h2>Benchmark dataset</h2><p>Read-only data connected to the existing recommendation engine output.</p></div><span class="badge dot">Available</span></div><div class="mini-stat"><strong>${number(state.benchmark?.case_count)}</strong><span>scored decisions · ${number(campaigns().length)} campaigns · ${number(state.benchmark?.clients.length)} clients</span></div><div class="quality-list"><div class="quality-item">Source: dataset/marketing_requests.csv, campaign briefs, and official output.csv.</div><div class="quality-item">The UI reads the benchmark files only. It does not run a new optimization pass or overwrite output.csv.</div></div></div><div class="panel" style="grid-column:1/-1"><div class="panel-header"><div><h2>Import your data</h2><p>CSV only. Validate, review field mapping, then confirm to save locally.</p></div></div>${importBody}</div></div>`;
+    const storageWarning=state.storageError?`<div class="quality-item error" role="alert">${esc(state.storageError)}</div>`:'';
+    const importBody=state.preview?renderMapping():imported?`<div class="quality-list"><div class="quality-item ok">${number(imported.row_count)} rows · ${esc(imported.filename)} · Saved in this browser.</div><div class="quality-item">Mapped fields: ${esc(Object.keys(imported.mapping||{}).join(', ')||'none')}.</div></div><div class="action-row"><button class="btn btn-primary" id="switch-imported">Open imported workspace</button><button class="btn" id="clear-import">Clear imported data</button></div>`:`<div class="upload-zone"><strong>Import a CSV file</strong><p>Columns are detected and familiar names are mapped automatically. Review the sample, then confirm.</p><label class="btn btn-primary file-input-label" for="import-file" tabindex="0" role="button" aria-controls="import-file">Choose CSV file</label><input id="import-file" type="file" accept=".csv,text/csv"><p class="tiny muted">5 MB and 20,000 row limits. Your file stays in this browser; no advertising account is connected.</p></div>`;
+    return `${heading('Data & Reports','Choose a workspace, import a CSV, or export a report.')}<div class="grid two-column"><section class="panel"><h2>Workspace</h2><p class="muted">The benchmark loads automatically. Imported data stays separate.</p><div class="objective-box"><strong>${state.mode==='benchmark'?'Benchmark · synthetic challenge data':'Imported CSV · descriptive analysis'}</strong></div><div class="action-row"><button class="btn ${state.mode==='benchmark'?'btn-primary':''}" id="switch-benchmark">Use benchmark</button><button class="btn ${state.mode==='imported'?'btn-primary':''}" id="switch-imported-mode" ${imported?'':'disabled'}>Use imported data</button></div><div class="quality-item">Benchmark source: local challenge dataset and official output.csv. Read only; the UI does not rerun the engine or change ad budgets.</div></section><section class="panel"><h2>Import a CSV</h2><p class="muted">Automatic column matching; missing fields remain unavailable.</p>${storageWarning}${importBody}</section><section class="panel"><h2>Export a report</h2><p class="muted">Exports use only the selected workspace.</p><div class="action-row"><button class="btn btn-primary" id="export-campaigns">Export campaign summary CSV</button><button class="btn" id="export-recommendations">Export detailed CSV</button></div><p class="tiny muted">Imported exports contain descriptive CSV rows, not recommendations. CSV formula prefixes are escaped.</p></section><section class="panel"><h2>What this workspace can show</h2><p>${state.mode==='benchmark'?'Recommendations and evidence already present in the challenge output.':'Descriptive metrics supported by the columns in your CSV. Arbitrary imports do not run the recommendation engine.'}</p><p class="tiny muted">No Google Ads, Meta Ads, or other live platform connection is configured.</p></section></div>`;
   }
   async function loadImportFile(file) {
     if (!file) return;
@@ -186,23 +265,58 @@
     catch(err) { toast(err.message||'Could not read this CSV.'); }
   }
   function renderMapping() {
-    const p=state.preview; if (!p) return '';
-    const mappings=p.mapping||p.suggested_mapping;
-    const supported=['campaign','advertisement','spend','impressions','clicks','outcomes','platform','placement','audience','market','primary_metric','primary_value','secondary_metric','secondary_value','secondary_limit','experiment','variant'];
-    return `<div class="quality-list"><div class="quality-item">Detected ${number(p.row_count)} rows and ${number(p.headers.length)} columns in <strong>${esc(p.filename)}</strong>.</div>${p.warnings.map(w=>`<div class="quality-item">${esc(w)}</div>`).join('')}</div><h3 style="margin-top:16px">Map columns</h3><form id="mapping-form"><div class="mapping-grid">${supported.map(field=>`<div class="mapping-item"><label for="map-${field}">${esc(field.replaceAll('_',' '))}</label><select class="control" id="map-${field}" data-map-field="${field}" style="width:100%"><option value="">Not mapped</option>${p.headers.map(h=>`<option value="${esc(h)}" ${mappings[field]===h?'selected':''}>${esc(h)}</option>`).join('')}</select></div>`).join('')}</div></form><div class="quality-list"><div class="quality-item"><strong>Preview:</strong> ${p.rows.slice(0,3).map(r=>esc(Object.values(r).slice(0,4).join(' · '))).join('<br>')||'No sample rows.'}</div></div><div style="margin-top:14px"><button class="btn btn-primary" id="confirm-import">Validate mapping & import</button> <button class="btn" id="cancel-import">Cancel</button></div>`;
+    const p=state.preview;if(!p)return '';
+    const mappings=p.mapping||p.suggested_mapping||{};
+    const supported=['client','campaign','advertisement','spend','impressions','clicks','outcomes','platform','placement','audience','market','primary_metric','primary_value','secondary_metric','secondary_value','secondary_limit','experiment','variant'];
+    const mapped=supported.filter(field=>mappings[field]).length,missing=[];
+    if(!mappings.campaign)missing.push('Campaign name is not mapped, so records cannot be grouped by campaign.');
+    if(!mappings.spend)missing.push('Spend is not mapped; spend totals will be unavailable.');
+    if(!mappings.outcomes)missing.push('Outcomes are not mapped; outcome totals and cost per outcome will be unavailable.');
+    return `<div class="quality-list"><div class="quality-item">Detected ${number(p.row_count)} rows and ${number(p.headers.length)} columns in <strong>${esc(p.filename)}</strong>. Automatically matched ${number(mapped)} familiar fields.</div>${p.warnings.map(w=>`<div class="quality-item warning">${esc(w)}</div>`).join('')}${missing.map(w=>`<div class="quality-item warning">${esc(w)}</div>`).join('')}</div><h3 style="margin-top:16px">Sample rows</h3><div class="quality-item">${p.rows.slice(0,3).map(r=>esc(Object.values(r).slice(0,5).join(' · '))).join('<br>')||'No sample rows.'}</div><details class="mapping-advanced"><summary>Review or adjust detected column matches</summary><form id="mapping-form"><div class="mapping-grid">${supported.map(field=>`<div class="mapping-item"><label for="map-${field}">${esc(field.replaceAll('_',' '))}</label><select class="control" id="map-${field}" data-map-field="${field}" style="width:100%"><option value="">Not mapped</option>${p.headers.map(h=>`<option value="${esc(h)}" ${mappings[field]===h?'selected':''}>${esc(h)}</option>`).join('')}</select></div>`).join('')}</div></form></details><div class="action-row"><button class="btn btn-primary" id="confirm-import">Confirm import</button><button class="btn" id="cancel-import">Cancel</button></div>`;
   }
   async function confirmImport() {
-    const mapping={}; document.querySelectorAll('[data-map-field]').forEach(s=>{if(s.value)mapping[s.dataset.mapField]=s.value;});
-    try { const result=await postJSON('/api/import/preview',{filename:state.fileName,csv:state.fileText,mapping}); if(result.errors?.length) throw new Error(result.errors.join(' ')); state.campaignQuery='';state.search='';state.client='all';state.objective='all';$('#global-search').value='';state.imported={filename:result.filename,row_count:result.row_count,mapping:result.mapping,rows:result.normalized,warnings:result.warnings,importedAt:new Date().toISOString()}; localStorage.setItem('adwise-imported',JSON.stringify(state.imported)); state.preview=null; state.mode='imported'; navigate('overview'); toast('CSV validated and added to the separate imported workspace.'); }
-    catch(err){toast(err.message||'CSV validation failed.');}
+    const mapping={}; document.querySelectorAll('[data-map-field]').forEach(select=>{if(select.value)mapping[select.dataset.mapField]=select.value;});
+    try {
+      const result=await postJSON('/api/import/preview',{filename:state.fileName,csv:state.fileText,mapping});
+      if(result.errors?.length)throw new Error(result.errors.join(' '));
+      const imported={filename:result.filename,row_count:result.row_count,mapping:result.mapping,rows:result.normalized,warnings:result.warnings,importedAt:new Date().toISOString()};
+      await writeImportedWorkspace(imported);
+      try { localStorage.removeItem('adwise-imported'); } catch {}
+      state.imported=imported;state.storageError='';state.campaignQuery='';state.client='all';state.objective='all';state.attentionOnly=false;
+      state.preview=null;state.mode='imported';saveWorkspaceMode('imported');navigate('overview');toast('CSV validated and saved in this browser. Imported Data remains separate from Benchmark.');
+    } catch(err) {
+      state.storageError=`Could not save the imported workspace. ${err.message||'Browser storage failed.'}`;
+      toast(state.storageError);render();
+    }
   }
-  function clearImport(){localStorage.removeItem('adwise-imported');state.imported=null;state.mode='benchmark';state.preview=null;render();toast('Imported workspace cleared from this browser.');}
-  function importAggregates(){const rows=state.imported?.rows||[],groups=new Map();rows.forEach((r,i)=>{const name=(r.campaign||'').trim()||'Unspecified campaign';const g=groups.get(name)||{id:`import-${i}`,name,client:'Imported workspace',cases:[],allocated:null,unallocated:null,recommendations:0,issues:0,experiments:0,rows:[]};g.rows.push(r);groups.set(name,g);});return [...groups.values()].map(g=>({...g,budget:sumField(g.rows,'spend'),cases:g.rows}));}
+  async function clearImport(){
+    try {
+      await removeImportedWorkspace();
+      try { localStorage.removeItem('adwise-imported');localStorage.setItem('adwise-mode','benchmark'); } catch {}
+      state.imported=null;state.storageError='';state.mode='benchmark';state.preview=null;render();toast('Imported workspace cleared from this browser.');
+    } catch(err) {
+      state.storageError=`Could not clear the imported workspace. ${err.message||'Browser storage failed.'}`;toast(state.storageError);render();
+    }
+  }
+  function importAggregates(){
+    const rows=state.imported?.rows||[],groups=new Map();
+    rows.forEach((r,i)=>{
+      const name=(r.campaign||'').trim()||'Unspecified campaign';
+      const client=(r.client||'').trim()||'Imported workspace';
+      const key=JSON.stringify([client,name]);
+      const g=groups.get(key)||{id:`import-${i}`,name,client,cases:[],allocated:null,unallocated:null,recommendations:0,issues:0,experiments:0,rows:[]};
+      g.rows.push(r);groups.set(key,g);
+    });
+    return [...groups.values()].map(g=>({...g,budget:sumField(g.rows,'spend'),cases:g.rows}));
+  }
+
   function importedOverview(){
     const cs=importAggregates(),rows=state.imported?.rows||[];
-    const spend=sumField(rows,"spend"), outcomes=sumField(rows,"outcomes"), clicks=sumField(rows,"clicks"), impressions=sumField(rows,"impressions");
-    const ratio=(numerator,denominator,format)=>numerator==null||denominator==null||denominator<=0?"Unavailable":format(numerator/denominator);
-    return `${heading(...pageTitles.overview,'<button class="btn" data-page="data">Manage data ↗</button>')}<div class="grid metric-grid">${metric('Campaigns',number(cs.length),'From mapped campaign values','▤')}${metric('Imported rows',number(rows.length),esc(state.imported.filename),'▧')}${metric('Spend',money(spend),'Sum of available mapped values','◎')}${metric('Outcomes',number(outcomes,2),outcomes==null?'Unavailable: no outcomes values mapped':'Sum of available mapped values','↗')}</div><div class="grid overview-grid">${panel('Imported data snapshot','Aggregates use mapped values only; missing cells remain unavailable.',`<div class="experiment-summary"><div class="mini-stat"><strong>${ratio(clicks,impressions,pct)}</strong><span>Clicks / impressions</span></div><div class="mini-stat"><strong>${ratio(spend,outcomes,money)}</strong><span>Spend per outcome</span></div><div class="mini-stat"><strong>${number(clicks,2)}</strong><span>Mapped clicks</span></div></div><div class="quality-item">A rate is shown only when both mapped counts are available and the denominator is positive. Imported figures are not verified business outcomes.</div>`)}${panel('Imported campaigns','No benchmark recommendations are shown in this workspace.',cs.length?`<div class="recommendation-list">${cs.slice(0,8).map(c=>`<div class="recommendation"><div><div class="rec-title">${esc(c.name)}</div><div class="rec-meta">${number(c.rows.length)} imported rows · ${esc(c.rows[0]?.platform||'Platform not mapped')}</div></div><div class="rec-amount">${money(sumField(c.rows,'spend'))}</div></div>`).join('')}</div>`:empty('No campaign values mapped','Map a campaign column in Data Sources to group your CSV.'))}</div>`;
+    const needing=cs.filter(c=>!c.rows.some(r=>r.campaign)||!c.rows.some(r=>r.spend!=null)||!c.rows.some(r=>r.outcomes!=null)).length;
+    const spend=sumField(rows,'spend');
+    const gaps=rows.filter(r=>!r.campaign||r.spend==null&&r.outcomes==null).length;
+    const actions=cs.filter(c=>!c.rows.some(r=>r.spend!=null)||!c.rows.some(r=>r.outcomes!=null)).slice(0,5);
+    return `${heading('Good to see you','A descriptive summary of the CSV saved in this browser.',`<span class="source-label">${esc(state.imported.filename)} · Imported CSV</span>`)}<div class="grid metric-grid">${metric('Campaigns analysed',number(cs.length),'Groups from mapped campaign and client values','')}${metric('Campaigns needing attention',number(needing),'Campaigns missing mapped values','')}${metric('Recommendation allocation','Unavailable','Imported CSVs do not run the recommendation engine','')}${metric('Imported spend',money(spend),'Sum of mapped spend values','')}</div><div class="panel next-actions"><div class="panel-header"><div><h2>Your next actions</h2><p>Imported data supports descriptive analysis only; no campaign recommendation is generated.</p></div><button class="btn btn-primary" data-page="campaigns">Review campaigns</button></div>${actions.length?`<div class="action-list">${actions.map(c=>`<div class="action-row"><div><strong>${esc(c.name)}</strong><span class="campaign-client">${esc(c.client)} · Add or map available spend and outcome columns to enrich this summary.</span></div><a class="btn btn-sm" href="#campaigns/${encodeURIComponent(c.id)}" data-campaign="${esc(c.id)}">Review data</a></div>`).join('')}</div>`:`<div class="quality-item">${number(gaps)} row(s) have missing campaign, spend, or outcome values. Missing values remain unavailable.</div>`}</div>`;
   }
   function importedPerformance(){
     const rows=state.imported?.rows||[], spend=sumField(rows,'spend'), outcomes=sumField(rows,'outcomes');
@@ -211,7 +325,7 @@
   }
   function sumField(rows,field){const vals=rows.map(r=>r[field]).filter(v=>typeof v==='number'&&Number.isFinite(v));return vals.length?vals.reduce((a,b)=>a+b,0):null;}
   function reportsPage(){return `${heading(...pageTitles.reports)}<div class="grid two-column"><div class="panel"><div class="panel-header"><div><h2>Campaign summary</h2><p>Export budgets and recommendation totals for the selected workspace.</p></div></div><div class="quality-item">Includes campaign or client names, totals, and recommendation counts. No benchmark source files are modified.</div><div style="margin-top:14px"><button class="btn btn-primary" id="export-campaigns">Export campaign summary CSV</button></div></div><div class="panel"><div class="panel-header"><div><h2>Recommendation report</h2><p>Download individual recommendations, metrics, and cited source records.</p></div></div><div class="quality-item">In imported mode, the file contains mapped imported rows and does not include benchmark plans.</div><div style="margin-top:14px"><button class="btn btn-primary" id="export-recommendations">Export detailed CSV</button></div></div><div class="panel"><h2>Available report contents</h2><div class="quality-list"><div class="quality-item">Campaign recommendation reports where benchmark output is loaded.</div><div class="quality-item">Advertisement and placement metric comparisons recorded in the recommendation.</div><div class="quality-item">Evidence source IDs and data limitations.</div><div class="quality-item">Data quality summaries for imported CSVs.</div></div></div><div class="panel"><h2>Export safety</h2><p class="muted tiny">CSV fields that begin with formula characters are prefixed to reduce spreadsheet formula injection risk. Exports are generated in your browser.</p><button class="btn" data-page="data">Review data source</button></div></div>`;}
-  function settingsPage(){return `${heading(...pageTitles.settings)}<div class="grid two-column"><div class="panel"><h2>Appearance</h2><div class="setting-row"><div><strong>Dark mode</strong><p>Choose a theme or use your device preference until you change it.</p></div><label class="switch"><input id="theme-setting" type="checkbox" ${document.documentElement.dataset.theme==='dark'?'checked':''}><span></span></label></div><div class="setting-row"><div><strong>Theme preference</strong><p>Saved locally in this browser.</p></div><span class="badge neutral">${document.documentElement.dataset.theme==='dark'?'Dark':'Light'}</span></div></div><div class="panel"><h2>Workspace information</h2><div class="quality-list"><div class="quality-item"><strong>Current mode:</strong> ${state.mode==='benchmark'?'Benchmark synthetic data':'Imported CSV data'}</div><div class="quality-item"><strong>Benchmark:</strong> Local read-only challenge dataset and generated output.csv.</div><div class="quality-item"><strong>Imported data:</strong> ${state.imported?`${number(state.imported.row_count)} rows saved in browser storage.`:'No imported CSV saved.'}</div><div class="quality-item">No advertising account connections or live API integrations are configured.</div></div><button class="btn" style="margin-top:12px" data-page="data">Manage data</button></div><div class="panel"><h2>Display preferences</h2><div class="setting-row"><div><strong>Compact campaign list</strong><p>The campaign table is already responsive and scrolls within its container.</p></div><span class="badge neutral">Automatic</span></div><div class="setting-row"><div><strong>Application version</strong><p>Local product interface; standard library server.</p></div><span class="badge neutral">AdWise</span></div></div><div class="panel"><h2>About AdWise</h2><p class="muted">Marketing intelligence and campaign optimization based on records available in the selected data source.</p><p class="tiny muted">Synthetic challenge data is not live advertising data. Imported CSV files remain in separate browser storage and are not platform integrations.</p></div></div>`;}
+  function settingsPage(){return `${heading(...pageTitles.settings)}<div class="grid two-column"><div class="panel"><h2>Appearance</h2><div class="setting-row"><div><strong>Dark mode</strong><p>Choose a theme or use your device preference until you change it.</p></div><label class="switch"><input id="theme-setting" type="checkbox" ${document.documentElement.dataset.theme==='dark'?'checked':''}><span></span></label></div><div class="setting-row"><div><strong>Theme preference</strong><p>Saved locally in this browser.</p></div><span class="badge neutral" id="theme-status">${document.documentElement.dataset.theme==='dark'?'Dark':'Light'}</span></div></div><div class="panel"><h2>Workspace information</h2><div class="quality-list"><div class="quality-item"><strong>Current mode:</strong> ${state.mode==='benchmark'?'Benchmark synthetic data':'Imported CSV data'}</div><div class="quality-item"><strong>Benchmark:</strong> Local read-only challenge dataset and generated output.csv.</div><div class="quality-item"><strong>Imported data:</strong> ${state.imported?`${number(state.imported.row_count)} rows saved in browser storage.`:'No imported CSV saved.'}</div><div class="quality-item">No advertising account connections or live API integrations are configured.</div></div><button class="btn" style="margin-top:12px" data-page="data">Manage data</button></div><div class="panel"><h2>About AdWise</h2><p class="muted">Marketing intelligence and campaign optimization based on records available in the selected data source.</p><p class="tiny muted">Synthetic challenge data is not live advertising data. Imported CSV files remain in separate browser storage and are not platform integrations.</p></div></div>`;}
   function csvEscape(value){let s=value==null?'':typeof value==='object'?JSON.stringify(value):String(value);if(/^[\s\t\r]*[=+@-]/.test(s))s="'"+s;return `"${s.replaceAll('"','""')}"`;}
   function download(name, headers, rows){const csv=[headers,...rows].map(r=>r.map(csvEscape).join(',')).join('\r\n');const blob=new Blob(['\ufeff',csv],{type:'text/csv;charset=utf-8'});const a=document.createElement('a'),url=URL.createObjectURL(blob);a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);toast(`${name} downloaded.`);}
   function exportCampaigns(){
@@ -220,10 +334,36 @@
     else download('adwise-benchmark-campaign-summary.csv',['campaign','client','request_budget_usd','recommended_allocation_usd','unallocated_budget_usd','recommendation_count','request_count'],cs.map(c=>[c.name,c.client,c.budget,c.allocated,c.unallocated,c.recommendations,c.cases.length]));
   }
   function exportRecommendations(){if(state.mode==='imported'){download('adwise-imported-data.csv',Object.keys(state.imported?.rows?.[0]||{}), (state.imported?.rows||[]).map(r=>Object.values(r)));return;}const rows=allCases().map(c=>[c.client,c.campaign,c.case_id,c.as_of,c.budget,c.objective,c.allocations,c.unallocated,c.decision_metrics,c.comparisons,c.evidence,c.rationale]);download('adwise-benchmark-recommendations.csv',['client','campaign','case_id','as_of','budget_usd','objective','allocations_json','unallocated_budget_usd','decision_metrics_json','comparisons_json','evidence_refs_json','rationale'],rows);}
-  function render(){setModeHeader();const page=state.page;if(page==='overview')app.innerHTML=overview();else if(page==='clients')app.innerHTML=clientsPage();else if(page==='campaigns')app.innerHTML=campaignPage();else if(page==='campaign-detail')app.innerHTML=detailPage();else if(page==='performance')app.innerHTML=performancePage();else if(page==='experiments')app.innerHTML=experimentsPage();else if(page==='data')app.innerHTML=dataPage();else if(page==='reports')app.innerHTML=reportsPage();else app.innerHTML=settingsPage();}
+  function render(){setModeHeader();const page=state.page;if(page==='overview')app.innerHTML=overview();else if(page==='clients')app.innerHTML=clientsPage();else if(page==='client-detail')app.innerHTML=clientDetailPage();else if(page==='campaigns')app.innerHTML=campaignPage();else if(page==='campaign-detail')app.innerHTML=detailPage();else if(page==='performance')app.innerHTML=performancePage();else if(page==='experiments')app.innerHTML=experimentsPage();else if(page==='data'||page==='reports')app.innerHTML=dataPage();else app.innerHTML=settingsPage();}
   async function postJSON(url, body){const res=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const data=await res.json();if(!res.ok)throw new Error(data.error||`Request failed (${res.status})`);return data;}
   function toast(msg){document.querySelector('.toast')?.remove();const node=document.createElement('div');node.className='toast';node.textContent=msg;document.body.append(node);setTimeout(()=>node.remove(),3200);}
-  async function init(){try{const response=await fetch('/api/benchmark',{cache:'no-store'});const data=await response.json();if(!response.ok)throw new Error(data.error||'Benchmark unavailable');state.benchmark=data;try{const saved=JSON.parse(localStorage.getItem('adwise-imported')||'null');if(saved&&Array.isArray(saved.rows))state.imported=saved;}catch{localStorage.removeItem('adwise-imported');}const hash=decodeURIComponent(location.hash.slice(1));if(hash.startsWith('campaigns/')){state.selected=hash.slice('campaigns/'.length);state.page='campaign-detail';}else if(pageTitles[hash])state.page=hash;render();}catch(err){app.innerHTML=`${heading('Workspace unavailable','AdWise could not load the local dataset.')}<div class="panel"><div class="quality-item error">${esc(err.message||'Start the local UI server from the repository root.')}</div><div class="quality-item">Command: <code>python ui/server.py</code></div></div>`;}}
-  window.addEventListener('hashchange',()=>{const hash=decodeURIComponent(location.hash.slice(1));if(hash.startsWith('campaigns/')){state.selected=hash.slice('campaigns/'.length);state.page='campaign-detail';render();}else if(pageTitles[hash])navigate(hash);});
+  async function init(){
+    try {
+      const response=await fetch('/api/benchmark',{cache:'no-store'}),data=await response.json();
+      if(!response.ok)throw new Error(data.error||'Benchmark unavailable');
+      state.benchmark=data;
+      try {
+        state.imported=await readImportedWorkspace();
+        if(state.imported&&localStorage.getItem('adwise-mode')==='imported')state.mode='imported';
+      } catch(err) {
+        state.storageError=`Imported browser data could not be opened. ${err.message||''}`;
+      }
+      const hash=decodeURIComponent(location.hash.slice(1));
+      if(hash.startsWith('campaigns/')){state.selected=hash.slice('campaigns/'.length);state.page='campaign-detail';}
+      else if(hash.startsWith('clients/')){state.selectedClient=hash.slice('clients/'.length);state.page='client-detail';}
+      else if(pageTitles[hash])state.page=hash;
+      render();
+      if(state.storageError)toast(state.storageError);
+    } catch(err) {
+      app.innerHTML=`${heading('Workspace unavailable','AdWise could not load the local dataset.')}<div class="panel"><div class="quality-item error">${esc(err.message||'Start the local UI server from the repository root.')}</div><div class="quality-item">Command: <code>python ui/server.py</code></div></div>`;
+    }
+  }
+  window.addEventListener('hashchange',()=>{
+    const hash=decodeURIComponent(location.hash.slice(1));
+    if(hash.startsWith('campaigns/')){state.selected=hash.slice('campaigns/'.length);state.page='campaign-detail';syncNavigation(state.page);render();}
+    else if(hash.startsWith('clients/')){state.selectedClient=hash.slice('clients/'.length);state.page='client-detail';syncNavigation(state.page);render();}
+    else if(pageTitles[hash])navigate(hash);
+  });
+
   init();
 })();

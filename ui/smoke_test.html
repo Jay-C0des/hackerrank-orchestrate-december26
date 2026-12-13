@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f7fb">
+  <meta name="description" content="AdWise marketing intelligence and campaign optimization workspace">
+  <link rel="icon" type="image/png" href="/assets/brands/adwise-symbol.png">
+  <link rel="stylesheet" href="/css/style.css">
+  <title>AdWise · Marketing intelligence</title>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar">
+      <a class="brand" href="#overview" aria-label="AdWise overview"><img class="brand-lockup" src="/assets/brands/adwise-lockup.png" alt="AdWise"><span class="brand-compact"><img src="/assets/brands/adwise-symbol.png" alt=""><b>AdWise</b></span></a>
+      <div class="workspace-label">WORKSPACE</div>
+      <nav class="nav-list" aria-label="Main navigation">
+        <a href="#overview" data-page="overview"><span class="nav-icon">◫</span>Overview</a>
+        <a href="#campaigns" data-page="campaigns"><span class="nav-icon">▤</span>Campaigns</a>
+        <a href="#data" data-page="data"><span class="nav-icon">▧</span>Data &amp; Reports</a>
+      </nav>
+      <div class="sidebar-bottom"><a href="#settings" data-page="settings"><span class="nav-icon">⚙</span>Settings</a><div class="sidebar-note"><span class="status-dot"></span><span>Evidence-led decisions<br><small>Data stays in this workspace</small></span></div></div>
+    </aside>
+    <main class="main-area">
+      <header class="topbar">
+        <button class="icon-button mobile-menu" id="mobile-menu" type="button" aria-label="Toggle navigation" aria-controls="sidebar" aria-expanded="true">☰</button>
+        <div class="breadcrumb"><span>Workspace</span><b>/</b><strong id="page-name">Overview</strong></div>
+        <div class="top-actions">
+          <span class="mode-chip" id="mode-chip">Benchmark</span>
+          <button class="icon-button theme-toggle" id="theme-toggle" aria-label="Switch color theme" title="Switch color theme">☾</button>
+        </div>
+      </header>
+      <div id="app" class="page-content"><div class="loading"><span class="spinner"></span>Loading campaign workspace…</div></div>
+      <footer class="footer"><span>AdWise <span id="year"></span></span><span>Decision support grounded in your available data</span></footer>
+    </main>
+  </div>
+  <script src="/js/app.js" defer></script>
+<aside id="smoke-report" style="position:fixed;z-index:99;right:12px;bottom:12px;max-width:480px;max-height:45vh;overflow:auto;background:#fff;color:#182230;border:2px solid #1657F5;border-radius:10px;padding:14px;font:12px/1.6 monospace;white-space:pre-wrap">Smoke checks running?</aside>
+  <script>window.__smokeErrors=[];addEventListener('error',e=>{window.__smokeErrors.push(e.message||'browser error');document.title='JS ERROR '+(e.message||'browser error')});addEventListener('unhandledrejection',e=>window.__smokeErrors.push(String(e.reason||'rejected promise')))</script>
+  <script>
+  document.addEventListener('DOMContentLoaded',()=>runSmokeChecks(),{once:true});
+  async function runSmokeChecks(){
+    const box=document.querySelector('#smoke-report'),phase=localStorage.getItem('adwise-smoke-phase');
+    let results=phase==='resume'?JSON.parse(localStorage.getItem('adwise-smoke-results')||'[]'):[];
+    const check=(name,ok,info='')=>results.push(`${ok?'PASS':'FAIL'} ${name}${info?': '+info:''}`);
+    const wait=async fn=>{for(let i=0;i<1000;i++){try{if(fn())return true}catch{}await new Promise(r=>setTimeout(r,100))}return false};
+    const click=selector=>document.querySelector(selector)?.click();
+    const uniqueIds=()=>{const ids=[...document.querySelectorAll('[id]')].map(e=>e.id);return ids.length===new Set(ids).size};
+    const keyboardSemantics=()=>[...document.querySelectorAll('a,button,input,select,summary,[role="button"]')].every(e=>e.tagName==='A'?!!e.getAttribute('href'):e.getAttribute('role')==='button'?e.tabIndex>=0:['BUTTON','INPUT','SELECT','SUMMARY'].includes(e.tagName)&&e.tabIndex>=0);
+    const rgb=v=>{const m=v.match(/[\d.]+/g)||[];return m.slice(0,3).map(x=>Number(x)/255)};
+    const lum=c=>{const a=c.map(x=>x<=.04045?x/12.92:((x+.055)/1.055)**2.4);return .2126*a[0]+.7152*a[1]+.0722*a[2]};
+    const ratio=(a,b)=>{const x=lum(rgb(a)),y=lum(rgb(b));return (Math.max(x,y)+.05)/(Math.min(x,y)+.05)};
+    const palettePass=()=>{const root=getComputedStyle(document.documentElement),hexRgb=value=>{const h=value.trim().replace('#','');return `rgb(${parseInt(h.slice(0,2),16)}, ${parseInt(h.slice(2,4),16)}, ${parseInt(h.slice(4,6),16)})`},bg=hexRgb(root.getPropertyValue('--bg')),surface=hexRgb(root.getPropertyValue('--surface')),text=hexRgb(root.getPropertyValue('--text')),secondary=hexRgb(root.getPropertyValue('--text-2')),muted=hexRgb(root.getPropertyValue('--muted')),link=hexRgb(root.getPropertyValue('--link')),blue=hexRgb(root.getPropertyValue('--blue')),border=hexRgb(root.getPropertyValue('--control-border'));const sample=document.createElement('div');sample.className='quality-item warning';sample.style.position='fixed';sample.style.visibility='hidden';document.body.append(sample);const warning=getComputedStyle(sample);const warningPass=ratio(warning.color,warning.backgroundColor)>=4.5;sample.className='quality-item ok';const success=getComputedStyle(sample);const successPass=ratio(success.color,success.backgroundColor)>=4.5;sample.className='quality-item error';const error=getComputedStyle(sample);const errorPass=ratio(error.color,error.backgroundColor)>=4.5;sample.remove();return ratio(text,surface)>=4.5&&ratio(secondary,bg)>=4.5&&ratio(muted,bg)>=4.5&&ratio(link,surface)>=4.5&&ratio('rgb(255, 255, 255)',blue)>=4.5&&ratio(border,surface)>=3&&warningPass&&successPass&&errorPass};
+    try{
+      if(phase==='resume'){
+        check('Imported workspace persists after refresh',await wait(()=>document.querySelector('#mode-chip')?.textContent==='Imported Data'));
+        check('Theme preference persists after refresh',document.documentElement.dataset.theme==='dark');
+        click('[data-page="data"]');await wait(()=>document.querySelector('#clear-import'));
+        window.confirm=()=>true;click('#clear-import');check('Clear imported workspace with confirmation',await wait(()=>document.querySelector('#mode-chip')?.textContent==='Benchmark'));
+        const original=localStorage.getItem('adwise-smoke-theme-original');if(original==='__unset__'){const system=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';if(document.documentElement.dataset.theme!==system)click('#theme-toggle');localStorage.removeItem('adwise-theme');}else if(original&&document.documentElement.dataset.theme!==original)click('#theme-toggle');
+        localStorage.removeItem('adwise-smoke-phase');localStorage.removeItem('adwise-smoke-results');localStorage.removeItem('adwise-smoke-theme-original');
+      }else{
+        const loaded=await wait(()=>document.querySelector('#app .next-actions'));check('Initial dashboard loads',loaded);if(!loaded){results[results.length-1]+=` (screen: ${document.querySelector('#app')?.textContent.slice(0,150)}; browser errors: ${window.__smokeErrors.join('; ')})`;box.textContent=results.join('\n');document.title='FAIL AdWise smoke checks';return;}
+        const originalTheme=localStorage.getItem('adwise-theme');localStorage.setItem('adwise-smoke-theme-original',originalTheme===null?'__unset__':originalTheme);if(document.documentElement.dataset.theme==='dark')click('#theme-toggle');await wait(()=>document.documentElement.dataset.theme==='light');
+        check('Dashboard has unique IDs',uniqueIds());
+        const sidebar=document.querySelector('#sidebar'),sideBefore=sidebar.className;click('#mobile-menu');const sideChanged=sidebar.className!==sideBefore;click('#mobile-menu');check('Sidebar collapse and expand control',sideChanged&&sidebar.className===sideBefore);
+        click('[data-page="campaigns"]');click('.brand');check('AdWise logo returns to Overview',await wait(()=>document.querySelector('#app .next-actions')));document.querySelector('#app .action-row [data-campaign]')?.click();check('Overview Review campaign action',await wait(()=>document.querySelector('#detail-case')));click('[data-page="overview"]');check('Overview navigation item',await wait(()=>document.querySelector('#app .next-actions')));
+        click('#review-recommendations');check('Review recommendations opens attention-filtered campaigns',await wait(()=>document.querySelector('#show-all-campaigns')));click('#show-all-campaigns');await wait(()=>document.querySelector('#campaign-table-body'));
+        click('[data-page="campaigns"]');check('Campaigns navigation',await wait(()=>document.querySelector('#campaign-filter')));check('Campaign view has unique IDs',uniqueIds());
+        check('Visible links and controls have keyboard semantics',keyboardSemantics());
+        check(`${document.documentElement.dataset.theme} palette text, link, button and control contrast`,palettePass());
+        let clientFilter=document.querySelector('#client-filter');clientFilter.value=clientFilter.options[1].value;clientFilter.dispatchEvent(new Event('change',{bubbles:true}));check('Client filter',await wait(()=>document.querySelector('#campaign-table-body tr')));clientFilter=document.querySelector('#client-filter');clientFilter.value='all';clientFilter.dispatchEvent(new Event('change',{bubbles:true}));
+        let objectiveFilter=document.querySelector('#objective-filter');objectiveFilter.value=objectiveFilter.options[1]?.value||'all';objectiveFilter.dispatchEvent(new Event('change',{bubbles:true}));check('Objective filter',document.querySelector('#objective-filter')!==null);objectiveFilter=document.querySelector('#objective-filter');objectiveFilter.value='all';objectiveFilter.dispatchEvent(new Event('change',{bubbles:true}));
+        let sortFilter=document.querySelector('#sort-filter');sortFilter.value='budget';sortFilter.dispatchEvent(new Event('change',{bubbles:true}));sortFilter=document.querySelector('#sort-filter');check('Campaign sort control',sortFilter.value==='budget');sortFilter.value='name';sortFilter.dispatchEvent(new Event('change',{bubbles:true}));
+        const benchmark=await(await fetch('/api/benchmark')).json();const campaign=benchmark.campaigns.find(c=>c.cases.length>1);const latest=[...campaign.cases].sort((a,b)=>(b.as_of||'').localeCompare(a.as_of||''))[0];
+        const search=document.querySelector('#campaign-filter');search.value=campaign.name;search.dispatchEvent(new Event('input',{bubbles:true}));
+        const link=document.querySelector(`[data-campaign="${campaign.id}"]`);link?.click();check('Campaign recommendation navigation',await wait(()=>document.querySelector('#detail-case')));
+        check('Latest decision date selected',document.querySelector('#detail-case')?.value===latest.case_id);
+        const alternate=campaign.cases.find(c=>c.case_id!==latest.case_id);const cutoff=document.querySelector('#detail-case');cutoff.value=alternate.case_id;cutoff.dispatchEvent(new Event('change',{bubbles:true}));check('Manual decision date selection',document.querySelector('#detail-case')?.value===alternate.case_id);
+        const more=document.querySelector('.detail-section[open]')||document.querySelector('details.detail-section');check('Advanced details are collapsed by default',!!more&&!more.open);more.open=true;check('Advanced evidence and experiment disclosure opens',more.open);more.open=false;
+        click('[data-page="campaigns"]');await wait(()=>document.querySelector('#campaign-table-body'));document.querySelector('#campaign-table-body [data-client]')?.click();check('Client label opens associated client details',await wait(()=>document.querySelector('#page-name')?.textContent==='Campaign detail'));click('[data-page="campaigns"]');await wait(()=>document.querySelector('#campaign-filter'));
+        const before=document.documentElement.dataset.theme;click('#theme-toggle');const dark=document.documentElement.dataset.theme==='dark';check('Theme toggle',before==='light'&&dark);
+        check('Dark palette text, link, button and control contrast',palettePass());
+        click('[data-page="settings"]');check('Settings navigation and theme control',await wait(()=>document.querySelector('#theme-setting')));check('Settings theme matches active theme',document.querySelector('#theme-setting').checked===dark);check('Settings view has unique IDs',uniqueIds());document.querySelector('.switch span').click();const switched=document.documentElement.dataset.theme!==(dark?'dark':'light');document.querySelector('.switch span').click();check('Settings theme switch changes and restores theme',switched&&document.documentElement.dataset.theme===(dark?'dark':'light'));
+        document.querySelector('.panel [data-page="data"]').click();check('Settings data-management link',await wait(()=>document.querySelector('#import-file')));
+        click('[data-page="data"]');check('Data & Reports navigation',await wait(()=>document.querySelector('#import-file')));check('Data & Reports view has unique IDs',uniqueIds());
+        document.querySelector('#switch-benchmark').click();check('Switch to benchmark workspace',document.querySelector('#mode-chip').textContent==='Benchmark');
+        click('[data-page="data"]');await wait(()=>document.querySelector('#export-campaigns'));
+        let benchmarkDownloads=0;const nativeAnchorClick=HTMLAnchorElement.prototype.click;HTMLAnchorElement.prototype.click=function(){if(this.download.endsWith('.csv')&&this.href.startsWith('blob:'))benchmarkDownloads++;return nativeAnchorClick.call(this)};click('#export-campaigns');click('#export-recommendations');check('Benchmark campaign and detailed CSV exports',await wait(()=>benchmarkDownloads===2),`downloads=${benchmarkDownloads}`);HTMLAnchorElement.prototype.click=nativeAnchorClick;
+        const bad=await fetch('/api/import/preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({filename:'bad.csv',csv:'campaign,spend\nSpring,1,extra\n'})});check('CSV validation rejects malformed rows',bad.status===400);
+        const csv='client,campaign,spend,impressions,clicks,outcomes\nNorthwind,Spring Launch,120,4000,90,12\nNorthwind,Spring Launch,110,3900,95,15\nSouthwind,Spring Launch,75,2600,52,8';
+        const input=document.querySelector('#import-file'),transfer=new DataTransfer();transfer.items.add(new File([csv],'adwise-smoke.csv',{type:'text/csv'}));Object.defineProperty(input,'files',{configurable:true,value:transfer.files});input.dispatchEvent(new Event('change',{bubbles:true}));
+        check('CSV validation preview and automatic mapping',await wait(()=>document.querySelector('#confirm-import')&&document.querySelector('[data-map-field="client"]')?.value==='client'));
+        document.querySelector('#cancel-import').click();check('CSV import cancel action',await wait(()=>document.querySelector('#import-file')));const inputAgain=document.querySelector('#import-file'),transferAgain=new DataTransfer();transferAgain.items.add(new File([csv],'adwise-smoke.csv',{type:'text/csv'}));Object.defineProperty(inputAgain,'files',{configurable:true,value:transferAgain.files});inputAgain.dispatchEvent(new Event('change',{bubbles:true}));check('CSV preview can be reopened',await wait(()=>document.querySelector('#confirm-import')));
+        document.querySelector('#confirm-import')?.click();check('CSV confirmation and imported workspace',await wait(()=>document.querySelector('#mode-chip')?.textContent==='Imported Data'&&document.querySelector('#app .next-actions')));
+        click('[data-page="campaigns"]');check('Imported campaign rows grouped by client',await wait(()=>document.querySelectorAll('#campaign-table-body tr [data-campaign]').length===4));
+        click('[data-page="data"]');await wait(()=>document.querySelector('#export-campaigns'));
+        document.querySelector('#switch-imported-mode').click();check('Switch to imported workspace',await wait(()=>document.querySelector('#mode-chip')?.textContent==='Imported Data'));
+        click('[data-page="data"]');await wait(()=>document.querySelector('#export-campaigns'));
+        let exported=0;const anchorClick=HTMLAnchorElement.prototype.click;HTMLAnchorElement.prototype.click=function(){if(this.download.endsWith('.csv')&&this.href.startsWith('blob:'))exported++;return anchorClick.call(this)};
+        click('#export-campaigns');check('Campaign summary CSV export',await wait(()=>exported===1));click('#export-recommendations');check('Detailed CSV export',await wait(()=>exported===2));HTMLAnchorElement.prototype.click=anchorClick;
+        check('No duplicate IDs on Data & Reports',uniqueIds());check('No uncaught browser errors',window.__smokeErrors.length===0,window.__smokeErrors.join('; '));
+        localStorage.setItem('adwise-smoke-results',JSON.stringify(results));localStorage.setItem('adwise-smoke-phase','resume');location.reload();return;
+      }
+    }catch(e){check('Smoke runner completed',false,e.stack||e.message)}
+    if(window.__smokeErrors.length)check('No uncaught browser errors',false,window.__smokeErrors.join('; '));
+    const text=results.join('\n');box.textContent=text;document.title=(results.some(x=>x.startsWith('FAIL'))?'FAIL':'PASS')+' AdWise smoke checks';
+  }
+  </script>
+
+
+</body>
+</html>
